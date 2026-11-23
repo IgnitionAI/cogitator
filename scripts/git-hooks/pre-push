@@ -1,0 +1,42 @@
+#!/bin/sh
+# pre-push — protection des branches stables du dépôt Cogitator.
+# Bloque :
+#   1. tout push non fast-forward (force-push) sur dev/main/master ;
+#   2. toute suppression de dev/main/master.
+# Activation (local, réversible) : git config core.hooksPath scripts/git-hooks
+# Désactivation : git config --unset core.hooksPath
+# Contournement d'urgence documenté : git push --no-verify (reste visible dans l'historique du remote).
+
+protected_branches="dev main master"
+
+while read -r local_ref local_sha remote_ref remote_sha
+do
+  branch=${remote_ref#refs/heads/}
+  case " $protected_branches " in
+    *" $branch "*) ;;
+    *) continue ;;
+  esac
+
+  # Suppression de branche protégée
+  if [ "$local_sha" = "0000000000000000000000000000000000000000" ]; then
+    echo "pre-push: suppression de la branche protégée '$branch' refusée." >&2
+    echo "  Demande un accord explicite puis pousse avec --no-verify si vraiment voulu." >&2
+    exit 1
+  fi
+
+  # Nouvelle branche distante : rien à protéger
+  if [ "$remote_sha" = "0000000000000000000000000000000000000000" ]; then
+    continue
+  fi
+
+  # Non fast-forward = force-push
+  if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+    echo "pre-push: push non fast-forward (force) sur '$branch' refusé." >&2
+    echo "  distant : $remote_sha" >&2
+    echo "  local   : $local_sha" >&2
+    echo "  Rebase/merge d'abord, ou --no-verify après accord explicite." >&2
+    exit 1
+  fi
+done
+
+exit 0

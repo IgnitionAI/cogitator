@@ -24,6 +24,7 @@ import type { AgentPreset, Conversation, Workspace } from "./types";
 import { Icon, type IconName } from "./icons";
 import { LanguagePicker, useToast } from "./ui";
 import { localizeText, statusLabel, t, useLocale, type TranslationKey } from "./i18n";
+import { useHistoryBack, useOnlineStatus } from "./pwa";
 
 // three.js is ~600kB: keep it out of the first paint, the static favicon holds the slot meanwhile.
 const BrandLogo3D = lazy(() => import("./BrandLogo3D"));
@@ -36,6 +37,12 @@ const NAV = [
   { id: "artifacts", icon: "layers", label: "artifact.title" },
   { id: "terminal", icon: "terminal", label: "terminal.title" },
 ] as const satisfies ReadonlyArray<{ id: string; icon: IconName; label: TranslationKey }>;
+const MOBILE_TABS = [
+  { id: "home", icon: "chat", label: "hub.title" },
+  { id: "artifacts", icon: "layers", label: "artifact.title" },
+  { id: "terminal", icon: "terminal", label: "terminal.title" },
+  { id: "browsers", icon: "globe", label: "browser.title" },
+] as const satisfies ReadonlyArray<{ id: string; icon: IconName; label: TranslationKey }>;
 const EXTRA = [
   { id: "conversations", icon: "feed", label: "common.conversations" },
   { id: "bots", icon: "users", label: "hub.groups" },
@@ -47,6 +54,7 @@ type ScreenId = (typeof NAV)[number]["id"] | (typeof EXTRA)[number]["id"] | (typ
 
 export default function App() {
   useLocale();
+  const online = useOnlineStatus();
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [artifactTarget, setArtifactTarget] = useState<string | null>(null);
   const [showNews, setShowNews] = useState(false);
@@ -65,6 +73,10 @@ export default function App() {
   const menuButton = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLElement>(null);
   const activeScreen = openWorkspace ? "workspaces" : screen;
+
+  useHistoryBack(navOpen, () => setNavOpen(false));
+  useHistoryBack(palette, () => setPalette(false));
+  useHistoryBack(Boolean(openWorkspace), () => setOpenWorkspace(null));
 
   useEffect(() => {
     api.health().then(setHealth).catch(() => undefined);
@@ -175,7 +187,7 @@ export default function App() {
       case "artifacts":
         return <Artifacts initialId={artifactTarget} onOpenThread={(id) => openHub({ conversationId: id })} />;
       case "terminal":
-        return <TerminalScreen />;
+        return <TerminalScreen onOpenMenu={() => setNavOpen(true)} />;
       case "updates":
       case "providers":
       case "vault":
@@ -195,15 +207,20 @@ export default function App() {
     }
   })();
   const inSettings = !openWorkspace && isSettingsSection(screen);
+  const activeTabInBar = MOBILE_TABS.some((tab) => tab.id === activeScreen);
 
   return (
     <div className={`app ${navOpen ? "nav-open" : ""}`}>
       <a className="skip-link" href="#main" inert={navOpen}>{t("common.skip")}</a>
+      {!online ? <div className="offline-banner" role="status"><Icon name="warning" size={14} /><span>{t("common.offline")}</span></div> : null}
       <header className="topbar" inert={navOpen}>
         <button ref={menuButton} type="button" className="icon-btn" aria-label={t(navOpen ? "common.closeMenu" : "common.openMenu")} aria-expanded={navOpen} aria-controls="sidebar" onClick={() => setNavOpen((open) => !open)}>
           <Icon name="menu" />
         </button>
         <span className="brand-inline">Cogitator</span>
+        <button type="button" className="icon-btn topbar-search" aria-label={t("hub.search")} onClick={() => setPalette(true)}>
+          <Icon name="spark" size={17} />
+        </button>
       </header>
       <div className="nav-scrim" onClick={() => setNavOpen(false)} />
       <aside ref={sidebar} id="sidebar" className="sidebar" role={navOpen ? "dialog" : undefined} aria-modal={navOpen || undefined} aria-label={t("common.navigation")}>
@@ -232,8 +249,17 @@ export default function App() {
           ))}
           <button
             type="button"
+            title={t("browser.title")}
+            className={`nav-item nav-mobile-only ${activeScreen === "browsers" ? "active" : ""}`}
+            aria-current={activeScreen === "browsers" ? "page" : undefined}
+            onClick={() => { setOpenWorkspace(null); go("browsers"); }}
+          >
+            <Icon name="globe" /> <span className="nav-label">{t("browser.title")}</span>
+          </button>
+          <button
+            type="button"
             title={t("settings.title")}
-            className={`nav-item nav-settings ${inSettings ? "active" : ""}`}
+            className={`nav-item nav-settings ${inSettings && activeScreen !== "browsers" ? "active" : ""}`}
             aria-current={inSettings ? "page" : undefined}
             onClick={() => { setOpenWorkspace(null); go(inSettings ? screen : updateAvailable ? "updates" : "settings"); }}
           >
@@ -267,6 +293,31 @@ export default function App() {
           />
         ) : screenNode}
       </main>
+      <nav className="bottom-nav" aria-label={t("common.navigation")} inert={navOpen}>
+        {MOBILE_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            className={`bottom-nav-item${activeScreen === tab.id ? " is-active" : ""}`}
+            aria-current={activeScreen === tab.id ? "page" : undefined}
+            onClick={() => { setOpenWorkspace(null); go(tab.id); }}
+          >
+            <Icon name={tab.icon} size={20} />
+            <span>{t(tab.label)}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          className={`bottom-nav-item${!activeTabInBar ? " is-active" : ""}`}
+          aria-expanded={navOpen}
+          aria-controls="sidebar"
+          onClick={() => setNavOpen(true)}
+        >
+          <Icon name="menu" size={20} />
+          <span>{t("common.more")}</span>
+          {updateAvailable || !newsSeen ? <span className="bottom-nav-dot" aria-hidden="true" /> : null}
+        </button>
+      </nav>
       {showNews && <WhatsNew onClose={() => setShowNews(false)} />}
       {palette ? <CommandPalette
         screens={[...NAV, ...EXTRA, ...SETTINGS_SECTIONS].map((n) => ({ id: n.id, label: t(n.label), icon: n.icon }))}

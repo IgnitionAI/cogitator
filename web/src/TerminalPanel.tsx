@@ -6,17 +6,24 @@ import "./terminal.css";
 import { api } from "./api";
 import { localizeText, t, type TranslationKey } from "./i18n";
 import { Icon } from "./icons";
-import { Empty, ErrorText, PageHead } from "./ui";
+import { Empty, ErrorText, Field, Modal, PageHead } from "./ui";
+import { isCoarsePointer, isMobileViewport, useHistoryBack } from "./pwa";
 import type { TerminalAgent, TerminalSession, TerminalStatus, Workspace } from "./types";
 
 const SUGGEST_KEY = "cogitator.terminal.suggestions";
 const ASSIST_AGENT_KEY = "cogitator.terminal.assistAgent";
+const FONT_SIZE_KEY = "cogitator.terminal.fontSize";
 const GHOST_DELAY_MS = 650;
 
 function readPref(key: string): string | null { try { return window.localStorage.getItem(key); } catch { return null; } }
 function writePref(key: string, value: string): void { try { window.localStorage.setItem(key, value); } catch { /* préférence locale facultative */ } }
+function defaultFontSize(): number {
+  const saved = Number(readPref(FONT_SIZE_KEY));
+  if (Number.isFinite(saved) && saved >= 9 && saved <= 18) return saved;
+  return isMobileViewport() ? 11 : 13;
+}
 
-export default function TerminalScreen() {
+export default function TerminalScreen(props: { onOpenMenu?: () => void } = {}) {
   const [status, setStatus] = useState<TerminalStatus | null>(null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [active, setActive] = useState<string | null>(null);
@@ -24,7 +31,13 @@ export default function TerminalScreen() {
   const [workspaceId, setWorkspaceId] = useState("");
   const [assistAgent, setAssistAgent] = useState(() => readPref(ASSIST_AGENT_KEY) ?? "");
   const [suggest, setSuggest] = useState(() => readPref(SUGGEST_KEY) !== "0");
+  const [fontSize, setFontSize] = useState(defaultFontSize);
+  const [showNewSheet, setShowNewSheet] = useState(false);
+  const [showOptions, setShowOptions] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  useHistoryBack(showNewSheet, () => setShowNewSheet(false));
+  useHistoryBack(showOptions, () => setShowOptions(false));
 
   const refresh = useCallback(async () => {
     const next = await api.terminalStatus();
@@ -36,14 +49,24 @@ export default function TerminalScreen() {
   useEffect(() => {
     refresh().catch((e: Error) => setError(e.message));
     api.workspaces().then((r) => setWorkspaces(r.workspaces)).catch(() => undefined);
+    const onResume = () => { if (document.visibilityState === "visible") void refresh().catch(() => undefined); };
+    document.addEventListener("visibilitychange", onResume);
+    return () => document.removeEventListener("visibilitychange", onResume);
   }, [refresh]);
+
+  const updateFontSize = (next: number) => {
+    const clamped = Math.min(18, Math.max(9, next));
+    setFontSize(clamped);
+    writePref(FONT_SIZE_KEY, String(clamped));
+  };
 
   const open = async (agentId?: string) => {
     setBusy(true); setError(null);
     try {
-      const r = await api.terminalCreate({ agent_id: agentId, workspace_id: workspaceId || undefined, cols: 100, rows: 30 });
+      const r = await api.terminalCreate({ agent_id: agentId, workspace_id: workspaceId || undefined, cols: isMobileViewport() ? 60 : 100, rows: 30 });
       await refresh();
       setActive(r.session.id);
+      setShowNewSheet(false);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };
@@ -63,10 +86,17 @@ export default function TerminalScreen() {
   const agents = status.agents;
   const current = status.sessions.find((s) => s.id === active) ?? null;
   return (
-    <div className="terminal-page">
-      <PageHead title={t("terminal.title")} sub={t("terminal.intro")} />
+    <div className={`terminal-page${current ? " has-session" : ""}`}>
+      <div className="terminal-page-head">
+        <PageHead title={t("terminal.title")} sub={t("terminal.intro")} />
+      </div>
       <ErrorText error={error} />
       <div className="terminal-toolbar">
+        {props.onOpenMenu && current ? (
+          <button type="button" className="icon-btn terminal-mobile-menu" aria-label={t("common.openMenu")} onClick={props.onOpenMenu}>
+            <Icon name="menu" size={18} />
+          </button>
+        ) : null}
         <div className="terminal-tabs" role="tablist" aria-label={t("terminal.title")}>
           {status.sessions.map((s) => (
             <div key={s.id} className={`terminal-tab${s.id === active ? " is-active" : ""}${s.exited ? " is-exited" : ""}`}>
@@ -89,6 +119,16 @@ export default function TerminalScreen() {
           </select>
           <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void open()}><Icon name="plus" size={14} /> {t("terminal.newShell")}</button>
         </div>
+        <div className="terminal-mobile-actions">
+          <button type="button" className="icon-btn" aria-label={t("terminal.newSession")} title={t("terminal.newSession")} onClick={() => setShowNewSheet(true)}>
+            <Icon name="plus" size={18} />
+          </button>
+          {current ? (
+            <button type="button" className="icon-btn" aria-label={t("terminal.options")} title={t("terminal.options")} onClick={() => setShowOptions(true)}>
+              <Icon name="sliders" size={17} />
+            </button>
+          ) : null}
+        </div>
       </div>
       {current ? (
         <TerminalView
@@ -99,6 +139,7 @@ export default function TerminalScreen() {
           onAssistAgent={(id) => { setAssistAgent(id); writePref(ASSIST_AGENT_KEY, id); }}
           suggest={suggest}
           onSuggest={(on) => { setSuggest(on); writePref(SUGGEST_KEY, on ? "1" : "0"); }}
+          fontSize={fontSize}
           onExit={() => void refresh()}
         />
       ) : (
@@ -106,6 +147,50 @@ export default function TerminalScreen() {
           {t("terminal.emptyHint")}
         </Empty>
       )}
+      {showNewSheet ? (
+        <Modal title={t("terminal.newSession")} onClose={() => { if (!busy) setShowNewSheet(false); }}>
+          <Field label={t("terminal.folder")}>
+            <select value={workspaceId} onChange={(e) => setWorkspaceId(e.target.value)}>
+              <option value="">{t("terminal.home")}</option>
+              {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+            </select>
+          </Field>
+          <div className="toolbar">
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void open()}><Icon name="terminal" size={14} /> {t("terminal.newShell")}</button>
+          </div>
+          {agents.length > 0 ? (
+            <Field label={t("terminal.openAgent")}>
+              <select value="" disabled={busy} onChange={(e) => { if (e.target.value) void open(e.target.value); }}>
+                <option value="">{t("terminal.openAgent")}</option>
+                {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            </Field>
+          ) : null}
+        </Modal>
+      ) : null}
+      {showOptions ? (
+        <Modal title={t("terminal.options")} onClose={() => setShowOptions(false)}>
+          <Field label={t("terminal.fontSize")}>
+            <div className="toolbar">
+              <button type="button" className="btn" onClick={() => updateFontSize(fontSize - 1)} disabled={fontSize <= 9}>{t("terminal.fontSmaller")}</button>
+              <span className="mono">{t("terminal.fontSizeValue", { size: fontSize })}</span>
+              <button type="button" className="btn" onClick={() => updateFontSize(fontSize + 1)} disabled={fontSize >= 18}>{t("terminal.fontLarger")}</button>
+            </div>
+          </Field>
+          {current?.kind === "shell" ? <>
+            <Field label={t("terminal.assistant")}>
+              <select value={assistAgent} onChange={(e) => { setAssistAgent(e.target.value); writePref(ASSIST_AGENT_KEY, e.target.value); }}>
+                <option value="">{t("terminal.defaultAgent")}</option>
+                {agents.map((a) => <option key={a.id} value={a.id}>{a.name} · {a.model}</option>)}
+              </select>
+            </Field>
+            <label className="check-row">
+              <input type="checkbox" checked={suggest} onChange={(e) => { setSuggest(e.target.checked); writePref(SUGGEST_KEY, e.target.checked ? "1" : "0"); }} />
+              <span>{t("terminal.suggestions")}</span>
+            </label>
+          </> : null}
+        </Modal>
+      ) : null}
     </div>
   );
 }
@@ -120,14 +205,17 @@ function TerminalView(props: {
   onAssistAgent: (id: string) => void;
   suggest: boolean;
   onSuggest: (on: boolean) => void;
+  fontSize: number;
   onExit: () => void;
 }) {
   const { session } = props;
   const host = useRef<HTMLDivElement>(null);
   const ghostEl = useRef<HTMLSpanElement>(null);
   const termRef = useRef<XTerm | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const inputRef = useRef<((data: string) => void) | null>(null);
+  const cmdInputRef = useRef<HTMLInputElement>(null);
   const [connection, setConnection] = useState<"connecting" | "open" | "lost" | "exited">("connecting");
   const [exitCode, setExitCode] = useState<number | null>(null);
   const [thinking, setThinking] = useState(false);
@@ -135,10 +223,15 @@ function TerminalView(props: {
   const [explanation, setExplanation] = useState<Explanation | null>(null);
   const [explaining, setExplaining] = useState(false);
   const [assistError, setAssistError] = useState<string | null>(null);
+  const [ctrlArmed, setCtrlArmed] = useState(false);
+  const [showCmdBar, setShowCmdBar] = useState(false);
+  const [cmdDraft, setCmdDraft] = useState("");
+  const ctrlArmedRef = useRef(false);
+  ctrlArmedRef.current = ctrlArmed;
   // Aides IA : seulement pour un shell (un agent pi a déjà sa propre interface).
   const aiEnabled = session.kind === "shell";
-  const settings = useRef({ suggest: props.suggest, agent: props.assistAgent });
-  settings.current = { suggest: props.suggest, agent: props.assistAgent };
+  const settings = useRef({ suggest: props.suggest, agent: props.assistAgent, fontSize: props.fontSize });
+  settings.current = { suggest: props.suggest, agent: props.assistAgent, fontSize: props.fontSize };
 
   const send = useCallback((data: string) => {
     const ws = wsRef.current;
@@ -159,12 +252,21 @@ function TerminalView(props: {
   const assist = useCallback((body: { mode: "command" | "complete" | "explain"; input: string; output?: string; exit_code?: number }, signal?: AbortSignal) =>
     api.terminalAssist({ ...body, cwd: session.cwd, agent_id: settings.current.agent || undefined }, signal), [session.cwd]);
 
+  // Apply font size changes live to xterm and refit.
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    term.options.fontSize = props.fontSize;
+    try { fitRef.current?.fit(); } catch { /* conteneur masqué */ }
+  }, [props.fontSize]);
+
   useEffect(() => {
     let disposed = false;
     let term: XTerm | null = null;
     let fit: FitAddon | null = null;
     let observer: ResizeObserver | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let exited = false;
     // Ligne en cours, reconstituée depuis la frappe (fiable tant qu'on ne navigue pas dans la ligne).
     let line = "";
     let lineKnown = true;
@@ -214,12 +316,20 @@ function TerminalView(props: {
       line = ""; lineKnown = true;
       setThinking(true); setAssistError(null);
       assist({ mode: "command", input: request, output: recentOutput(20) })
-        .then((r) => { if (r.text) { send(r.text); line = r.text; lineKnown = true; } term?.focus(); })
+        .then((r) => { if (r.text) { send(r.text); line = r.text; lineKnown = true; } if (!isCoarsePointer()) term?.focus(); })
         .catch((e: Error) => setAssistError(e.message))
         .finally(() => setThinking(false));
     };
 
-    const onInput = (data: string) => {
+    const onInput = (raw: string) => {
+      let data = raw;
+      if (ctrlArmedRef.current && data.length === 1) {
+        const upper = data.toUpperCase().charCodeAt(0);
+        if (upper >= 64 && upper <= 95) {
+          data = String.fromCharCode(upper - 64);
+          setCtrlArmed(false);
+        }
+      }
       if (!aiEnabled) return send(data);
       if (data === "\u001b[C" && ghost) { // → : accepte la suggestion
         const accepted = ghost; clearGhost(); send(accepted); line += accepted; return;
@@ -241,7 +351,10 @@ function TerminalView(props: {
     inputRef.current = onInput;
 
     const connect = () => {
-      if (disposed) return;
+      if (disposed || exited) return;
+      if (retry) { clearTimeout(retry); retry = undefined; }
+      const existing = wsRef.current;
+      if (existing && (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)) return;
       setConnection((c) => c === "exited" ? c : "connecting");
       const proto = window.location.protocol === "https:" ? "wss" : "ws";
       const ws = new WebSocket(`${proto}://${window.location.host}/api/terminal/ws/${session.id}`);
@@ -257,24 +370,38 @@ function TerminalView(props: {
           if (!replayed) { replayed = true; term?.reset(); } // une reconnexion rejoue le tampon complet
           term?.write(frame.d, renderGhost);
         } else {
+          exited = true;
           setExitCode(frame.code); setConnection("exited");
           term?.write(`\r\n\u001b[2m${t("terminal.exited", { code: frame.code })}\u001b[0m\r\n`);
           props.onExit();
         }
       };
       ws.onclose = () => {
-        if (disposed) return;
+        if (disposed || exited) return;
+        wsRef.current = null;
         setConnection((c) => c === "exited" ? c : "lost");
         retry = setTimeout(connect, 2000);
       };
     };
+
+    const refit = () => { try { fit?.fit(); renderGhost(); } catch { /* conteneur masqué */ } };
+    const onResume = () => {
+      if (document.visibilityState === "visible") {
+        refit();
+        connect();
+      }
+    };
+    const onOnline = () => connect();
+    document.addEventListener("visibilitychange", onResume);
+    window.addEventListener("online", onOnline);
+    window.visualViewport?.addEventListener("resize", refit);
 
     void (async () => {
       const [{ Terminal }, { FitAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]);
       if (disposed || !host.current) return;
       const css = getComputedStyle(document.documentElement);
       term = new Terminal({
-        cursorBlink: true, fontSize: 13, scrollback: 5000, allowProposedApi: true,
+        cursorBlink: true, fontSize: settings.current.fontSize, scrollback: 5000, allowProposedApi: true,
         fontFamily: "'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace",
         theme: {
           background: css.getPropertyValue("--surface").trim() || "#0f1011",
@@ -284,6 +411,7 @@ function TerminalView(props: {
         },
       });
       fit = new FitAddon();
+      fitRef.current = fit;
       term.loadAddon(fit);
       term.open(host.current);
       termRef.current = term;
@@ -301,9 +429,9 @@ function TerminalView(props: {
         }
         return true;
       });
-      observer = new ResizeObserver(() => { try { fit?.fit(); renderGhost(); } catch { /* conteneur masqué */ } });
+      observer = new ResizeObserver(refit);
       observer.observe(host.current);
-      term.focus();
+      if (!isCoarsePointer()) term.focus();
       connect();
     })();
 
@@ -313,10 +441,15 @@ function TerminalView(props: {
       if (ghostTimer) clearTimeout(ghostTimer);
       ghostAbort?.abort();
       observer?.disconnect();
+      document.removeEventListener("visibilitychange", onResume);
+      window.removeEventListener("online", onOnline);
+      window.visualViewport?.removeEventListener("resize", refit);
       const ws = wsRef.current;
       if (ws) { ws.onclose = null; ws.close(); }
+      wsRef.current = null;
       term?.dispose();
       termRef.current = null;
+      fitRef.current = null;
       inputRef.current = null;
     };
     // La session est la clé du composant : un seul cycle de vie par session.
@@ -331,7 +464,30 @@ function TerminalView(props: {
     finally { setExplaining(false); }
   };
 
-  const key = (data: string) => { (inputRef.current ?? send)(data); termRef.current?.focus(); };
+  const key = (data: string) => {
+    (inputRef.current ?? send)(data);
+    if (!showCmdBar && !isCoarsePointer()) termRef.current?.focus();
+  };
+
+  const pasteClipboard = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) return;
+      if (showCmdBar) { setCmdDraft((d) => d + text); cmdInputRef.current?.focus(); }
+      else (inputRef.current ?? send)(text);
+    } catch {
+      setShowCmdBar(true);
+      setTimeout(() => cmdInputRef.current?.focus(), 0);
+    }
+  };
+
+  const submitCommandBar = () => {
+    const text = cmdDraft;
+    setCmdDraft("");
+    const dispatch = inputRef.current ?? send;
+    if (text) dispatch(text);
+    dispatch("\r");
+  };
 
   return (
     <section className="terminal-view" aria-label={session.title}>
@@ -386,10 +542,59 @@ function TerminalView(props: {
         </div>
       ) : null}
 
+      {showCmdBar ? (
+        <form className="terminal-cmdbar" onSubmit={(e) => { e.preventDefault(); submitCommandBar(); }}>
+          <input
+            ref={cmdInputRef}
+            type="text"
+            value={cmdDraft}
+            autoCapitalize="off"
+            autoCorrect="off"
+            autoComplete="off"
+            spellCheck={false}
+            enterKeyHint="send"
+            placeholder={t("terminal.commandPlaceholder")}
+            aria-label={t("terminal.commandBar")}
+            onChange={(e) => setCmdDraft(e.target.value)}
+            disabled={exitCode !== null}
+          />
+          <button type="submit" className="btn btn-primary btn-sm" disabled={exitCode !== null}>
+            <Icon name="send" size={14} /> <span className="sr-only">{t("terminal.send")}</span>
+          </button>
+        </form>
+      ) : null}
+
       <div className="terminal-keys" aria-label={t("terminal.keys")}>
-        {([["Esc", "\u001b"], ["Tab", "\t"], ["Ctrl C", "\u0003"], ["↑", "\u001b[A"], ["↓", "\u001b[B"], ["←", "\u001b[D"], ["→", "\u001b[C"]] as const).map(([label, data]) => (
+        <button
+          type="button"
+          className={`btn btn-sm${showCmdBar ? " btn-primary" : ""}`}
+          aria-pressed={showCmdBar}
+          aria-label={t("terminal.commandBar")}
+          disabled={exitCode !== null}
+          onClick={() => {
+            setShowCmdBar((on) => {
+              const next = !on;
+              if (next) setTimeout(() => cmdInputRef.current?.focus(), 0);
+              return next;
+            });
+          }}
+        >
+          <Icon name="keyboard" size={15} />
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm${ctrlArmed ? " btn-primary" : ""}`}
+          aria-pressed={ctrlArmed}
+          title={t("terminal.ctrlArmed")}
+          disabled={exitCode !== null}
+          onClick={() => { setCtrlArmed((c) => !c); if (!showCmdBar) termRef.current?.focus(); }}
+        >
+          {t("terminal.ctrl")}
+        </button>
+        {([["Esc", "\u001b"], ["Tab", "\t"], ["^C", "\u0003"], ["↑", "\u001b[A"], ["↓", "\u001b[B"], ["←", "\u001b[D"], ["→", "\u001b[C"], ["|", "|"], ["/", "/"], ["~", "~"], ["-", "-"]] as const).map(([label, data]) => (
           <button key={label} type="button" className="btn btn-sm" disabled={exitCode !== null} onClick={() => key(data)}>{label}</button>
         ))}
+        <button type="button" className="btn btn-sm" disabled={exitCode !== null} onClick={() => void pasteClipboard()}>{t("terminal.paste")}</button>
       </div>
     </section>
   );

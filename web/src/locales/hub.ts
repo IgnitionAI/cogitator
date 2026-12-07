@@ -106,4 +106,8 @@ export const hubMessages = {
   'canvas.open': { fr: 'Ouvrir une planche', en: 'Open a board' },
   'canvas.boards': { fr: '{count} planches…', en: '{count} boards…' },
   'canvas.hint': { fr: 'Glisse pour te déplacer · Ctrl + molette pour zoomer · clique une planche pour l’ouvrir en grand', en: 'Drag to pan · Ctrl + wheel to zoom · click a board to open it full size' },
+  'canvas.viewList': { fr: 'Liste', en: 'List' },
+  'canvas.viewCanvas': { fr: 'Canevas', en: 'Canvas' },
+  'canvas.tapBoard': { fr: 'Toucher pour ouvrir', en: 'Tap to open' },
+  'canvas.swipeHint': { fr: 'Glisse à gauche ou droite pour changer de planche', en: 'Swipe left or right to switch boards' },
 } as const;

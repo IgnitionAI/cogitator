@@ -6,6 +6,7 @@ import { Icon } from "./icons";
 import { ErrorText, useToast } from "./ui";
 import { ChatView, NewConversationModal } from "./screens/Conversations";
 import { AgentFace, AgentHead3D, useAgentGenome } from "./AgentFace";
+import { isCoarsePointer, useHistoryBack } from "./pwa";
 import type { AgentPreset, Conversation, Workspace } from "./types";
 import "./hub.css";
 
@@ -49,8 +50,15 @@ export default function Hub(props: {
   useEffect(() => {
     refresh();
     api.workspaces().then((r) => setWorkspaces(r.workspaces)).catch(() => undefined);
-    const timer = setInterval(refresh, 5000);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+    const onResume = () => { if (document.visibilityState === "visible") refresh(); };
+    document.addEventListener("visibilitychange", onResume);
+    window.addEventListener("online", refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onResume);
+      window.removeEventListener("online", refresh);
+    };
   }, [refresh]);
 
   // Agent par défaut à l'ouverture.
@@ -102,6 +110,8 @@ export default function Hub(props: {
     const first = (byAgent.get(id) ?? [])[0];
     setThreadId(first ? first.id : null);
   };
+
+  useHistoryBack(Boolean(thread), () => { setThreadId(null); refresh(); });
 
   const view = thread ? "chat" : "home";
   return <div className={`hub is-${view}${agentId ? " has-agent" : ""}`}>
@@ -195,7 +205,10 @@ function HubHome(props: {
   const [busy, setBusy] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   const genome = useAgentGenome(props.agent);
-  useEffect(() => { setWorkspaceId(props.agent?.default_workspace_id ?? ""); area.current?.focus(); }, [props.agent?.id]);
+  useEffect(() => {
+    setWorkspaceId(props.agent?.default_workspace_id ?? "");
+    if (!isCoarsePointer()) area.current?.focus();
+  }, [props.agent?.id]);
 
   const start = async () => {
     const text = prompt.trim();
@@ -224,7 +237,7 @@ function HubHome(props: {
       <form className="hub-composer" onSubmit={(e) => { e.preventDefault(); void start(); }}>
         <label htmlFor="hub-prompt" className="sr-only">{t("hub.promptLabel")}</label>
         <textarea id="hub-prompt" ref={area} rows={3} value={prompt} placeholder={t("hub.placeholder")} onChange={(e) => setPrompt(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void start(); } }} />
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !isCoarsePointer()) { e.preventDefault(); void start(); } }} />
         <div className="hub-composer-row">
           {props.agent ? <span className="hub-pill"><AgentFace agent={props.agent} size={20} />{props.agent.name}</span> : null}
           {!props.free ? <select className="hub-pill-select" aria-label={t("hub.project")} value={workspaceId} onChange={(e) => setWorkspaceId(e.target.value)}>

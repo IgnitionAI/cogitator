@@ -40,4 +40,12 @@ export const commonMessages = {
   'thinking.high': { fr: 'Élevé', en: 'High' },
   'thinking.xhigh': { fr: 'Très élevé', en: 'Very high' },
   'thinking.max': { fr: 'Maximum', en: 'Maximum' },
+  'common.offline': { fr: 'Hors ligne — reconnexion automatique dès que le réseau revient.', en: 'Offline — will reconnect automatically when network returns.' },
+  'common.more': { fr: 'Plus', en: 'More' },
+  'common.cancel': { fr: 'Annuler', en: 'Cancel' },
+  'common.save': { fr: 'Enregistrer', en: 'Save' },
+  'common.confirm': { fr: 'Confirmer', en: 'Confirm' },
+  'common.fullscreen': { fr: 'Plein écran', en: 'Full screen' },
+  'common.exitFullscreen': { fr: 'Quitter le plein écran', en: 'Exit full screen' },
+  'common.actions': { fr: 'Actions', en: 'Actions' },
 } as const;

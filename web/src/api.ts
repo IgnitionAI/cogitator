@@ -176,15 +176,20 @@ export function openEvents(
   let source: EventSource | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
+  let hiddenAt: number | null = null;
   const disconnect = () => {
     if (!source) return;
     source.onmessage = null;
     source.onopen = null;
     source.onerror = null;
     source.close();
+    source = undefined;
   };
   const connect = () => {
     if (closed) return;
+    clearTimeout(timer);
+    timer = undefined;
+    disconnect();
     source = new EventSource(url);
     source.onmessage = (msg) => {
       try {
@@ -200,14 +205,38 @@ export function openEvents(
       opts?.onStateChange?.("reconnecting");
       // Stop native retries while verifying; never reconnect a revoked session.
       timer = setTimeout(() => {
+        timer = undefined;
         void recheckAccess().then((allowed) => { if (allowed && !closed) connect(); });
       }, 5000);
     };
   };
+  const resumeNow = (force = false) => {
+    if (closed) return;
+    const stale = !source || source.readyState !== EventSource.OPEN || Boolean(timer) || force;
+    if (!stale) return;
+    clearTimeout(timer);
+    timer = undefined;
+    disconnect();
+    opts?.onStateChange?.("reconnecting");
+    void recheckAccess().then((allowed) => { if (allowed && !closed) connect(); });
+  };
+  const onVisibility = () => {
+    if (typeof document === "undefined") return;
+    if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
+    const awayMs = hiddenAt === null ? 0 : Date.now() - hiddenAt;
+    hiddenAt = null;
+    // Mobile PWAs often freeze sockets silently in the background; cycle after >15s away.
+    resumeNow(awayMs > 15_000);
+  };
+  const onOnline = () => resumeNow(true);
+  if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+  if (typeof window !== "undefined") window.addEventListener("online", onOnline);
   const close = () => {
     closed = true;
     clearTimeout(timer);
     disconnect();
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    if (typeof window !== "undefined") window.removeEventListener("online", onOnline);
     eventClosers.delete(close);
     opts?.onStateChange?.("closed");
     opts?.onClose?.();

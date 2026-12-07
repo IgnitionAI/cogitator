@@ -730,7 +730,8 @@ export function ChatView(props: {
             }
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
+            const coarse = typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: coarse)").matches);
+            if (e.key === "Enter" && !e.shiftKey && !coarse && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
               e.preventDefault();
               void send();
             }
@@ -755,7 +756,8 @@ export function ChatView(props: {
       <div id="composer-hint" className="composer-hint"><span>{t("chat.keyboardHint")}</span><span>{running ? t("chat.working") : t("chat.interactionHint")}</span></div>
       </div>
       </div>
-      {dock ? (
+      {dock ? <>
+        <div className="chat-dock-scrim" onClick={() => setDock(null)} />
         <aside className="chat-dock" aria-label={t("chat.dockToggle")}>
           <div className="chat-dock-tabs" role="tablist" aria-label={t("chat.dockToggle")}>
             {([["files", t("chat.files"), files.length], ["subs", t("chat.subagents"), subagentCount], ["artifacts", t("artifact.title"), artifactCount], ["browser", t("browser.title"), 0]] as const).map(([id, label, count]) => (
@@ -785,7 +787,7 @@ export function ChatView(props: {
             {dock === "browser" ? <Browsers compact /> : null}
           </div>
         </aside>
-      ) : null}
+      </> : null}
       </div>
       {diffFor ? (
         <FileDiffModal conversationId={conversation.id} path={diffFor.path} onClose={() => setDiffFor(null)} />

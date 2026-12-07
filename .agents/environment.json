@@ -1,0 +1,3 @@
+{
+  "install": "npm ci --no-audit --no-fund && (test -f node_modules/better-sqlite3/build/Release/better_sqlite3.node || npm --prefix node_modules/better-sqlite3 run install) && npm run build"
+}

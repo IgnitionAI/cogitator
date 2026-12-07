@@ -2,6 +2,12 @@
 
 User-facing changes to Cogitator. GitHub development updates and npm releases are separate: an entry marked **Unreleased** is not yet available from npm.
 
+## [0.15.1] - 2026-12-07
+
+### Changed
+
+- **Documentation & `pi` package showcase.** Overhauled `README.md`, added the dedicated `pi` extension manual (`docs/pi-extension.md`), updated `docs/guide-fr.md`, and published the full 7-unit Skitarii Maniple hero banner (`docs/images/skitarii-banner.jpg`) for GitHub, npm, and `pi.dev`.
+
 ## [0.15.0] - 2026-12-07
 
 **Highlight:** Mobile-first PWA overhaul and Skitarii / Adeptus Mechanicus 3D avatars.

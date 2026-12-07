@@ -1,12 +1,14 @@
-# Travailler avec Cogitator
+# ⚙ Travailler avec Cogitator
 
-[Accueil](../README.md) · [Guide détaillé en anglais](user-guide.md) · [Installation VPS](vps.md) · [Changelog](../CHANGELOG.md)
+[Accueil](../README.md) · [**Manuel de l’extension pi**](pi-extension.md) · [Guide détaillé en anglais](user-guide.md) · [Installation VPS](vps.md) · [Changelog](../CHANGELOG.md)
 
-Cogitator est **l’interface web de tes agents pi**. Tu l’installes sur ton ordinateur ou sur ton propre VPS. Chacun possède son installation ; ce n’est pas un service avec inscription publique. L’interface est disponible en français et en anglais.
+![La Manipule Skitarii — Cogitator pour pi](images/skitarii-banner.jpg)
 
-> Cette documentation décrit le code actuel de `dev`. La version 0.15.0 est publiée sur npm. Une entrée marquée **Unreleased** dans le changelog nécessite encore une installation depuis les sources.
+Cogitator est **l’interface web & PWA mobile-first de tes agents `pi`**. Tu l’installes sur ton ordinateur ou sur ton propre VPS. Chacun possède son installation ; ce n’est pas un service avec inscription publique. L’interface est disponible en français et en anglais.
 
-![Les trois agents intégrés](images/bots.jpg)
+> Cette documentation décrit le code actuel de `dev`. La version **0.15.0** est publiée sur npm (`pi install npm:@ignitionai/cogitator`).
+
+![Galerie des 7 archétypes Skitarii](images/bots.jpg)
 
 ## Démarrer
 

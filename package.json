@@ -1,6 +1,6 @@
 {
   "name": "@ignitionai/cogitator",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "description": "A web control panel for pi: composable agents, workspaces, interactive conversations, and scheduled tasks. A pi package.",
   "type": "module",
   "keywords": [
@@ -48,7 +48,7 @@
     "extensions": [
       "./dist/extensions/index.js"
     ],
-    "image": "https://raw.githubusercontent.com/IgnitionAI/cogitator/dev/docs/images/bots.jpg",
+    "image": "https://raw.githubusercontent.com/IgnitionAI/cogitator/dev/docs/images/skitarii-banner.jpg",
     "changelogPath": "./CHANGELOG.md"
   },
   "peerDependencies": {

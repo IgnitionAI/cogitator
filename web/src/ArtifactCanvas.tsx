@@ -162,18 +162,21 @@ export function ArtifactCanvas({ artifact, version }: { artifact: ArtifactItem; 
           <section key={gi} className="canvas-list-group">
             {g.label ? <h3 className="canvas-list-heading">{g.label}</h3> : null}
             <div className="canvas-card-grid">
-              {g.items.map((board) => (
-                <button key={board.index} type="button" className="canvas-card" onClick={() => setFocus(board.index)}>
-                  <div className="canvas-card-thumb" style={{ aspectRatio: `${Math.min(board.width / board.height, 2)}` }}>
-                    <iframe title={board.title} src={boardUrl(board.index)} sandbox={FRAME_SANDBOX} referrerPolicy="no-referrer" loading="lazy" tabIndex={-1}
-                      style={{ width: board.width, height: board.height, transform: `scale(${Math.min(340 / board.width, 220 / board.height)})` }} />
+              {g.items.map((board) => {
+                const thumbScale = Math.min(310 / board.width, 196 / board.height);
+                return <button key={board.index} type="button" className="canvas-card" onClick={() => setFocus(board.index)}>
+                  <div className="canvas-card-thumb">
+                    <div className="canvas-card-frame" style={{ width: Math.round(board.width * thumbScale), height: Math.round(board.height * thumbScale) }}>
+                      <iframe title={board.title} src={boardUrl(board.index)} sandbox={FRAME_SANDBOX} referrerPolicy="no-referrer" loading="lazy" tabIndex={-1}
+                        style={{ width: board.width, height: board.height, transform: `scale(${thumbScale})` }} />
+                    </div>
                   </div>
                   <div className="canvas-card-meta">
                     <strong>{board.title}</strong>
                     <span className="muted">{`${board.width}×${board.height}`}</span>
                   </div>
-                </button>
-              ))}
+                </button>;
+              })}
             </div>
           </section>
         ))}

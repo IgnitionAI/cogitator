@@ -73,7 +73,7 @@
   background: color-mix(in srgb, var(--success) 10%, var(--surface));
 }
 .browser-status-short { display: none; }
-.browser-tabs-toggle { display: none; }
+.browser-head .browser-tabs-toggle { display: none; }
 .browser-tab-count {
   min-width: 22px; height: 22px; padding: 0 5px;
   display: inline-grid; place-items: center;
@@ -192,9 +192,9 @@
 
 @media (max-width: 768px) {
   .browser-view { padding: 8px 8px 6px; gap: 6px; }
-  .browser-status-full, .browser-desktop-only { display: none; }
+  .browser-status-full, .browser-navigation .browser-desktop-only { display: none; }
   .browser-status-short { display: inline; }
-  .browser-tabs-toggle { display: grid; width: 38px; min-height: 38px; }
+  .browser-head .browser-tabs-toggle { display: grid; width: 38px; min-height: 38px; }
   .browser-head .icon-btn { width: 38px; min-height: 38px; }
   .browser-head .btn { min-height: 36px; padding: 4px 10px; }
   .browser-navigation .icon-btn { width: 38px; min-height: 38px; }

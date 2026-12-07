@@ -218,8 +218,8 @@
 }
 .artifact-viewer.is-immersive .artifact-body { border: 0; border-radius: 0; min-height: 0; }
 .artifact-exit-immersive {
-  position: fixed; top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); z-index: calc(var(--z-modal) + 2);
-  background: color-mix(in srgb, var(--popover) 90%, transparent); backdrop-filter: blur(8px);
+  position: fixed; bottom: max(14px, env(safe-area-inset-bottom)); right: max(14px, env(safe-area-inset-right)); z-index: calc(var(--z-modal) + 2);
+  background: color-mix(in srgb, var(--popover) 92%, transparent); backdrop-filter: blur(8px);
   box-shadow: var(--shadow-pop);
 }
 .artifact-head { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; min-width: 0; flex-shrink: 0; }
@@ -258,12 +258,13 @@
   .artifacts-preview { display: none; padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
   .artifacts-page.has-selection .artifacts-list { display: none; }
   .artifacts-page.has-selection .artifacts-preview { display: flex; }
-  .artifact-head-back { display: grid; }
-  .artifact-desktop-action { display: none; }
-  .artifact-mobile-more { display: block; }
+  .artifact-head .artifact-head-back { display: grid; width: 38px; min-height: 38px; }
+  .artifact-actions .artifact-desktop-action { display: none; }
+  .artifact-actions .artifact-mobile-more { display: block; }
+  .artifact-actions .icon-btn { width: 38px; min-height: 38px; }
   .artifact-head { gap: 6px; padding-inline: 2px; }
   .artifact-head h2 { font-size: 15px; }
-  .artifact-version select { max-width: 96px; font-size: 13px; min-height: 36px; padding: 4px 6px; }
+  .artifact-version select { max-width: 84px; font-size: 13px; min-height: 36px; padding: 4px 6px; }
   .artifact-doc { padding: 14px; }
   .artifact-body { border-radius: 10px; }
 }
@@ -275,7 +276,7 @@
 }
 .canvas-mode-switch button {
   border: 0; border-radius: 7px; background: transparent; color: var(--muted);
-  font: inherit; font-size: 12px; font-weight: 500; padding: 4px 10px; min-height: 28px; cursor: pointer;
+  font: inherit; font-size: 12px; font-weight: 500; padding: 4px 10px; min-height: 28px; cursor: pointer; white-space: nowrap;
 }
 .canvas-mode-switch button.is-active { background: var(--raised); color: var(--fg); }
 
@@ -286,7 +287,7 @@
 }
 .canvas-list-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 18px; }
 .canvas-list-group { display: flex; flex-direction: column; gap: 10px; }
-.canvas-list-heading { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.canvas-list-heading { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
 .canvas-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 12px; }
 .canvas-card {
   display: flex; flex-direction: column; border: 1px solid var(--border-strong); border-radius: 12px;
@@ -294,10 +295,15 @@
 }
 .canvas-card:hover { border-color: var(--accent); }
 .canvas-card-thumb {
-  position: relative; width: 100%; max-height: 220px; overflow: hidden;
-  background: #ffffff; border-bottom: 1px solid var(--border);
+  width: 100%; height: 212px; padding: 8px;
+  display: grid; place-items: center; overflow: hidden;
+  background: #0b0c0f; border-bottom: 1px solid var(--border);
 }
-.canvas-card-thumb iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; pointer-events: none; }
+.canvas-card-frame {
+  position: relative; overflow: hidden; border-radius: 6px;
+  background: #ffffff; box-shadow: 0 0 0 1px var(--border-strong), 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.canvas-card-frame iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; pointer-events: none; }
 .canvas-card-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 10px 12px; }
 .canvas-card-meta strong { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .canvas-card-meta span { font-size: 11.5px; flex-shrink: 0; }
@@ -316,7 +322,8 @@
   border-radius: 12px; border: 1px solid var(--border-strong); background: var(--popover); box-shadow: var(--shadow-pop);
   max-width: calc(100% - 24px); overflow-x: auto;
 }
-.canvas-zoom { min-width: 48px; text-align: center; font-size: 12.5px; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.canvas-tools .btn { white-space: nowrap; flex-shrink: 0; }
+.canvas-zoom { min-width: 44px; text-align: center; font-size: 12.5px; font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .canvas-jump { flex-shrink: 0; }
 .canvas-jump select { min-height: 30px; width: auto; max-width: 170px; font-size: 12.5px; }
 .canvas-hint { position: absolute; left: 12px; bottom: 8px; margin: 0; font-size: 11.5px; pointer-events: none; }
@@ -333,14 +340,13 @@
 .canvas-focus-size { position: relative; flex-shrink: 0; box-shadow: 0 0 0 1px #2c2e33, 0 20px 60px rgba(0, 0, 0, 0.5); border-radius: 6px; overflow: hidden; background: #ffffff; }
 .canvas-focus-size iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; }
 @media (max-width: 768px) {
-  .canvas-hint, .canvas-all-label, .canvas-open-tab { display: none; }
+  .canvas-hint, .canvas-all-label, .canvas-bar .canvas-open-tab, .canvas-tools .canvas-jump { display: none; }
   .canvas-tools {
     top: auto; right: auto; left: 50%; transform: translateX(-50%);
     bottom: max(10px, env(safe-area-inset-bottom));
     max-width: calc(100% - 16px);
   }
-  .canvas-tools .icon-btn, .canvas-bar .icon-btn { width: 36px; min-height: 36px; }
-  .canvas-tools .btn, .canvas-bar .btn { min-height: 36px; padding: 4px 8px; }
-  .canvas-jump select { min-height: 36px; max-width: 130px; font-size: 13px; }
-  .canvas-mode-switch button { min-height: 34px; padding: 4px 10px; }
+  .canvas-tools .icon-btn, .canvas-bar .icon-btn { width: 34px; min-height: 34px; }
+  .canvas-tools .btn, .canvas-bar .btn { min-height: 34px; padding: 4px 9px; font-size: 12.5px; white-space: nowrap; }
+  .canvas-mode-switch button { min-height: 32px; padding: 4px 10px; }
 }

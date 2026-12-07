@@ -2,6 +2,16 @@
 
 User-facing changes to Cogitator. GitHub development updates and npm releases are separate: an entry marked **Unreleased** is not yet available from npm.
 
+## [0.15.0] - 2026-12-07
+
+**Highlight:** Mobile-first PWA overhaul and Skitarii / Adeptus Mechanicus 3D avatars.
+
+### Added
+
+- **Skitarii / Adeptus Mechanicus avatars & 3D stage.** Every agent archetype (Intendant, Artificier, Sentinelle, Oracle, Archiviste, Logisticien, Novice) now renders a high-craft Skitarii collector bust portrait in an interactive 3D-parallax stage with a rotating antique-brass *Opus Machina* cog halo and reactive working/error auras. Thumbnails load instantaneously as lightweight WebP medallions without WebGL context overhead.
+- **Opus Machina 3D brand mark.** `BrandLogo3D` upgraded to an 8-tooth square-notched antique-brass cog with forged gunmetal flange, 12 horological index ticks, and a domed sapphire plasma core.
+- **Installable PWA & mobile-first UX.** Added `manifest.webmanifest`, safe-area viewport layout, touch-friendly Artifacts & Design Canvases (list view, pinch-to-zoom 2D canvas, focus/immersive full-screen viewer), mobile Terminal drawer with quick-key toolbar (`Esc`, `Tab`, `Ctrl+C`, arrows), and mobile Shared Browser controls with touch navigation and zoom.
+
 ## [0.14.0] - 2026-11-23
 
 **Highlight:** design canvases — review every screen an agent designs, side by side.

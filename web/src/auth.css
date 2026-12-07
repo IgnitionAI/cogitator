@@ -15,7 +15,7 @@
 .auth-security { max-width: 640px; margin: 24px 0; padding-top: 16px; border-top: 1px solid var(--border); }
 .auth-session-actions { margin-top: 24px; border-top: 1px solid var(--border); }
 @media (max-width: 768px) {
-  .auth-shell { padding: 16px; font-size: 14px; }
+  .auth-shell { padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); font-size: 14px; }
   .auth-header { gap: 12px; flex-wrap: wrap; }
   .auth-panel { margin-top: 32px; }
   .auth-panel input:not([type=checkbox]), .auth-security input:not([type=checkbox]) { font-size: 16px; min-height: 44px; }

@@ -5,6 +5,7 @@ import { AgentFace } from "../AgentFace";
 import { formatDate, t } from "../i18n";
 import { Icon, type IconName } from "../icons";
 import { Empty, ErrorText, PageHead } from "../ui";
+import { useHistoryBack } from "../pwa";
 import type { AgentPreset } from "../types";
 
 const KINDS = ["canvas", "html", "markdown", "image", "table", "code", "pdf"] as const;
@@ -28,7 +29,10 @@ export default function Artifacts(props: { initialId?: string | null; onOpenThre
   }, []);
   useEffect(() => {
     refresh();
-    return openEvents("/api/events", (e) => { if ((e as { type?: string }).type === "artifact_published") refresh(); });
+    const close = openEvents("/api/events", (e) => { if ((e as { type?: string }).type === "artifact_published") refresh(); });
+    const onResume = () => { if (document.visibilityState === "visible") refresh(); };
+    document.addEventListener("visibilitychange", onResume);
+    return () => { close(); document.removeEventListener("visibilitychange", onResume); };
   }, [refresh]);
   useEffect(() => { if (props.initialId) setSelectedId(props.initialId); }, [props.initialId]);
 
@@ -36,6 +40,8 @@ export default function Artifacts(props: { initialId?: string | null; onOpenThre
   const shown = items.filter((a) => (!kind || a.kind === kind) && (!needle || a.title.toLowerCase().includes(needle)));
   const selected = items.find((a) => a.id === selectedId) ?? null;
   const agentOf = (a: ArtifactItem) => agents.find((g) => g.id === a.agent_id);
+
+  useHistoryBack(Boolean(selected), () => setSelectedId(null));
 
   return <div className={`artifacts-page${selected ? " has-selection" : ""}`}>
     <div className="artifacts-list">
@@ -68,16 +74,16 @@ export default function Artifacts(props: { initialId?: string | null; onOpenThre
       </ul>}
     </div>
     <div className="artifacts-preview">
-      {selected ? <>
-        <button type="button" className="btn btn-sm artifacts-back" onClick={() => setSelectedId(null)}><Icon name="back" size={14} /> {t("artifact.back")}</button>
+      {selected ? (
         <ArtifactViewer
           key={selected.id}
           artifact={selected}
           agentName={agentOf(selected)?.name}
+          onBack={() => setSelectedId(null)}
           onThread={selected.conversation_id && props.onOpenThread ? () => props.onOpenThread!(selected.conversation_id!) : undefined}
           onChanged={(next) => { if (!next) setSelectedId(null); refresh(); }}
         />
-      </> : <div className="artifacts-placeholder"><Icon name="layers" size={28} /><p className="muted">{items.length ? t("artifact.pick") : t("artifact.emptyHint")}</p></div>}
+      ) : <div className="artifacts-placeholder"><Icon name="layers" size={28} /><p className="muted">{items.length ? t("artifact.pick") : t("artifact.emptyHint")}</p></div>}
     </div>
   </div>;
 }

@@ -53,8 +53,19 @@ export default function AuthGate() {
     setAccessCheck(() => check());
     void check();
     const focus = () => { void check(); };
+    const visible = () => { if (document.visibilityState === "visible") void check(); };
     window.addEventListener("focus", focus);
-    return () => { generation.current++; checking.current = null; setAccessCheck(); closeAllEvents(); window.removeEventListener("focus", focus); };
+    window.addEventListener("online", focus);
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      generation.current++;
+      checking.current = null;
+      setAccessCheck();
+      closeAllEvents();
+      window.removeEventListener("focus", focus);
+      window.removeEventListener("online", focus);
+      document.removeEventListener("visibilitychange", visible);
+    };
   }, [check]);
 
   useEffect(() => {

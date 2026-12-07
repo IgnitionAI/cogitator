@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
+import { buildStudioEnvironment, getProceduralMaps } from "./avatar/materials";
 
 /** Fallback mark when WebGL is unavailable: the static favicon. */
 function BrandLogoFallback() {
@@ -27,47 +28,21 @@ function usePrefersReducedMotion() {
   return reduced;
 }
 
-/** Procedural reflection probe: a small violet-to-black equirect, so the metal reads as metal. */
+/** Shared high-contrast studio photography probe so the cog reflects crisp strip-light lines. */
 function Environment() {
   const scene = useThree((state) => state.scene);
   const gl = useThree((state) => state.gl);
   const invalidate = useThree((state) => state.invalidate);
   useEffect(() => {
-    // A 128x64 studio probe: bright top softbox, violet and warm side lights.
-    const canvas = document.createElement("canvas");
-    canvas.width = 128;
-    canvas.height = 64;
-    const ctx = canvas.getContext("2d")!;
-    const base = ctx.createLinearGradient(0, 0, 0, 64);
-    base.addColorStop(0, "#9aa2cf");
-    base.addColorStop(0.3, "#252838");
-    base.addColorStop(0.55, "#12131b");
-    base.addColorStop(0.8, "#4b3aa8");
-    base.addColorStop(1, "#0b0c12");
-    ctx.fillStyle = base;
-    ctx.fillRect(0, 0, 128, 64);
-    const softbox = (x: number, y: number, radius: number, color: string) => {
-      const spot = ctx.createRadialGradient(x, y, 0, x, y, radius);
-      spot.addColorStop(0, color);
-      spot.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = spot;
-      ctx.fillRect(0, 0, 128, 64);
-    };
-    softbox(62, 10, 46, "#ffffff");
-    softbox(16, 34, 30, "#8f86ff");
-    softbox(114, 26, 26, "#ffd9a0");
-    const source = new THREE.CanvasTexture(canvas);
-    source.mapping = THREE.EquirectangularReflectionMapping;
-    source.colorSpace = THREE.SRGBColorSpace;
-    const pmrem = new THREE.PMREMGenerator(gl);
-    const target = pmrem.fromEquirectangular(source);
-    scene.environment = target.texture;
+    gl.toneMapping = THREE.ACESFilmicToneMapping;
+    gl.toneMappingExposure = 1.16;
+    const texture = buildStudioEnvironment(gl);
+    scene.environment = texture;
+    scene.environmentIntensity = 1.25;
     invalidate();
     return () => {
       scene.environment = null;
-      target.dispose();
-      pmrem.dispose();
-      source.dispose();
+      texture.dispose();
     };
   }, [scene, gl, invalidate]);
   return null;
@@ -119,26 +94,23 @@ float fbm(vec3 p) {
 
 void main() {
   vec3 p = normalize(vPos + 1e-4);
-  float angle = uTime * 0.7 + 2.6 * length(p.xy);
+  float angle = uTime * 0.55 + 2.4 * length(p.xy);
   float c = cos(angle);
   float s = sin(angle);
   vec3 swirl = vec3(c * p.x - s * p.y, s * p.x + c * p.y, p.z);
 
-  float n = fbm(swirl * 2.6 + vec3(0.0, 0.0, uTime * 0.25));
-  float n2 = fbm(swirl * 6.5 - vec3(uTime * 0.18));
+  float n = fbm(swirl * 2.5 + vec3(0.0, 0.0, uTime * 0.2));
+  float n2 = fbm(swirl * 6.0 - vec3(uTime * 0.15));
 
-  // Spiral arms: angle around the view axis, twisted with radius, as on the app icon.
   float r = length(p.xy);
-  float arms = 0.5 + 0.5 * sin(atan(p.y, p.x) * 5.0 - r * 9.0 + uTime * 1.3 + n * 2.4);
-  vec3 col = mix(vec3(0.05, 0.04, 0.22), vec3(0.27, 0.22, 0.95), smoothstep(0.15, 0.75, n));
-  col = mix(col, vec3(0.62, 0.58, 1.0), smoothstep(0.55, 0.95, arms) * (0.55 + 0.45 * n2));
-  col = mix(col, vec3(0.86, 0.9, 1.0), pow(smoothstep(0.5, 0.98, n2), 2.0) * 0.6);
+  float arms = 0.5 + 0.5 * sin(atan(p.y, p.x) * 6.0 - r * 8.5 + uTime * 1.1 + n * 2.2);
+  vec3 col = mix(vec3(0.04, 0.04, 0.18), vec3(0.26, 0.24, 0.88), smoothstep(0.18, 0.78, n));
+  col = mix(col, vec3(0.56, 0.54, 1.0), smoothstep(0.58, 0.96, arms) * (0.5 + 0.5 * n2));
+  col = mix(col, vec3(0.84, 0.88, 1.0), pow(smoothstep(0.55, 0.98, n2), 2.2) * 0.48);
   float facing = abs(dot(normalize(vNormal), normalize(vView)));
-  // White-hot centre fixed on the lens (object space), violet at the rim.
-  col += vec3(1.0, 0.95, 1.0) * pow(max(0.0, 1.0 - r * 1.35), 5.0) * 1.1;
-  col += vec3(0.62, 0.66, 1.0) * pow(facing, 5.0) * 0.18;
-  col += vec3(0.42, 0.34, 1.0) * pow(1.0 - facing, 2.0) * 0.9;
-  col *= 0.8 + 0.5 * n;
+  col += vec3(0.95, 0.94, 1.0) * pow(max(0.0, 1.0 - r * 1.45), 5.0) * 0.85;
+  col += vec3(0.42, 0.36, 1.0) * pow(1.0 - facing, 2.2) * 0.65;
+  col *= 0.78 + 0.44 * n;
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -157,22 +129,21 @@ uniform float uTime;
 varying vec2 vUv;
 void main() {
   float d = length(vUv - 0.5) * 2.0;
-  float glow = pow(smoothstep(1.0, 0.0, d), 2.2);
-  float pulse = 0.92 + 0.08 * sin(uTime * 1.7);
-  vec3 col = mix(vec3(0.26, 0.15, 1.0), vec3(0.6, 0.55, 1.0), pow(glow, 2.0)) * glow * pulse * 1.6;
-  gl_FragColor = vec4(col, glow * 0.9 * pulse);
+  float glow = pow(smoothstep(1.0, 0.0, d), 2.8);
+  float pulse = 0.94 + 0.06 * sin(uTime * 1.5);
+  vec3 col = mix(vec3(0.24, 0.18, 0.92), vec3(0.54, 0.52, 1.0), pow(glow, 2.0)) * glow * pulse * 1.05;
+  gl_FragColor = vec4(col, glow * 0.65 * pulse);
 }
 `;
 
-/** Cog outline: a smoothed square wave in polar coordinates gives readable teeth. */
+/** Cog outline: precision machined involute-style teeth with crisp bevels. */
 function gearGeometry(teeth: number, rootRadius: number, tipRadius: number, holeRadius: number, depth: number) {
-  const segments = teeth * 16;
+  const segments = teeth * 20;
   const points: THREE.Vector2[] = [];
   for (let i = 0; i < segments; i++) {
     const angle = (i / segments) * Math.PI * 2;
-    // Wide, rounded teeth: a flattened cosine keeps the tips broad and the roots soft.
     const wave = Math.cos(teeth * angle);
-    const radius = THREE.MathUtils.lerp(rootRadius, tipRadius, THREE.MathUtils.smoothstep(wave, -0.15, 0.6));
+    const radius = THREE.MathUtils.lerp(rootRadius, tipRadius, THREE.MathUtils.smoothstep(wave, -0.18, 0.58));
     points.push(new THREE.Vector2(Math.cos(angle) * radius, Math.sin(angle) * radius));
   }
   const shape = new THREE.Shape(points);
@@ -182,22 +153,24 @@ function gearGeometry(teeth: number, rootRadius: number, tipRadius: number, hole
   const geometry = new THREE.ExtrudeGeometry(shape, {
     depth,
     bevelEnabled: true,
-    bevelThickness: 0.09,
-    bevelSize: 0.08,
-    bevelSegments: 5,
-    curveSegments: 24,
+    bevelThickness: 0.075,
+    bevelSize: 0.065,
+    bevelSegments: 4,
+    curveSegments: 28,
   });
   geometry.translate(0, 0, -depth / 2);
   geometry.computeVertexNormals();
   return geometry;
 }
 
+const INDEX_TICKS = Array.from({ length: 12 }, (_, i) => (i / 12) * Math.PI * 2);
+
 function Cog({ reduced }: { reduced: boolean }) {
   const group = useRef<THREE.Group>(null);
   const pointer = useRef({ x: 0, y: 0 });
-
+  const maps = useMemo(getProceduralMaps, []);
   const uniforms = useMemo(() => ({ uTime: { value: 0 } }), []);
-  const gear = useMemo(() => gearGeometry(6, 0.84, 1.08, 0.6, 0.3), []);
+  const gear = useMemo(() => gearGeometry(6, 0.84, 1.08, 0.58, 0.28), []);
   useEffect(() => () => gear.dispose(), [gear]);
 
   useEffect(() => {
@@ -215,32 +188,81 @@ function Cog({ reduced }: { reduced: boolean }) {
     if (reduced || !group.current) return;
     const t = state.clock.elapsedTime;
     uniforms.uTime.value = t;
-    // Idle spin plus pointer parallax: the mark tilts toward the cursor.
-    group.current.rotation.y = Math.sin(t * 0.55) * 0.55 + pointer.current.x * 0.35;
-    group.current.rotation.x = Math.sin(t * 0.8) * 0.14 + pointer.current.y * 0.22;
-    group.current.rotation.z = Math.sin(t * 0.35) * 0.06;
-    group.current.position.y = Math.sin(t * 1.1) * 0.02;
+    group.current.rotation.y = Math.sin(t * 0.5) * 0.48 + pointer.current.x * 0.32;
+    group.current.rotation.x = Math.sin(t * 0.72) * 0.12 + pointer.current.y * 0.2;
+    group.current.rotation.z = Math.sin(t * 0.32) * 0.05;
+    group.current.position.y = Math.sin(t * 1.05) * 0.018;
   });
 
   return (
     <group ref={group}>
+      {/* Outer machined champagne-gold cog with linear brushed finish */}
       <mesh geometry={gear}>
-        <meshStandardMaterial color="#e6ad5c" metalness={1} roughness={0.2} envMapIntensity={2.4} />
+        <meshStandardMaterial
+          color="#dfb06a"
+          metalness={0.96}
+          roughness={0.25}
+          bumpMap={maps.brushedBump}
+          bumpScale={0.008}
+          roughnessMap={maps.brushedRough}
+        />
       </mesh>
-      {/* Same profile scaled down: a wide gold rim around a slate-blue body, as on the app icon. */}
-      <mesh geometry={gear} position={[0, 0, 0.03]} scale={[0.86, 0.86, 1.1]}>
-        <meshStandardMaterial color="#2e3654" metalness={0.45} roughness={0.46} envMapIntensity={1.4} />
+      {/* Inner bead-blasted dark titanium chassis */}
+      <mesh geometry={gear} position={[0, 0, 0.032]} scale={[0.85, 0.85, 1.08]}>
+        <meshPhysicalMaterial
+          color="#23283c"
+          metalness={0.42}
+          roughness={0.46}
+          clearcoat={0.2}
+          clearcoatRoughness={0.4}
+          bumpMap={maps.ceramicBump}
+          bumpScale={0.004}
+        />
       </mesh>
-      <mesh position={[0, 0, 0.27]}>
-        <torusGeometry args={[0.5, 0.085, 24, 72]} />
-        <meshStandardMaterial color="#f1c47a" metalness={1} roughness={0.15} envMapIntensity={2.6} />
+      {/* Knurled horological bezel ring */}
+      <mesh position={[0, 0, 0.24]}>
+        <torusGeometry args={[0.515, 0.072, 24, 72]} />
+        <meshStandardMaterial
+          color="#e8c282"
+          metalness={0.96}
+          roughness={0.22}
+          bumpMap={maps.knurlBump}
+          bumpScale={0.014}
+        />
       </mesh>
-      {/* The plasma core is a flattened lens seated inside the gold ring. */}
-      <mesh position={[0, 0, 0.12]} scale={[1, 1, 0.42]}>
-        <sphereGeometry args={[0.46, 64, 64]} />
+      {/* 12 horological index ticks around the inner bezel */}
+      {INDEX_TICKS.map((angle, i) => (
+        <mesh
+          key={i}
+          position={[Math.cos(angle) * 0.445, Math.sin(angle) * 0.445, 0.255]}
+          rotation={[0, 0, angle]}
+        >
+          <boxGeometry args={[i % 3 === 0 ? 0.065 : 0.04, 0.014, 0.018]} />
+          <meshStandardMaterial color="#f2d59d" metalness={0.95} roughness={0.2} />
+        </mesh>
+      ))}
+      {/* Swirling plasma core seated deep inside the bezel */}
+      <mesh position={[0, 0, 0.12]} scale={[1, 1, 0.36]}>
+        <sphereGeometry args={[0.45, 64, 64]} />
         <shaderMaterial uniforms={uniforms} vertexShader={PLASMA_VERTEX} fragmentShader={PLASMA_FRAGMENT} toneMapped={false} />
       </mesh>
-      <mesh position={[0, 0, -0.6]} scale={[4.8, 4.8, 1]}>
+      {/* Domed sapphire crystal cover over the plasma core */}
+      <mesh position={[0, 0, 0.16]} rotation={[Math.PI / 2, 0, 0]}>
+        <sphereGeometry args={[0.465, 48, 24, 0, Math.PI * 2, 0, Math.PI * 0.32]} />
+        <meshPhysicalMaterial
+          color="#0e1226"
+          metalness={0.05}
+          roughness={0.04}
+          clearcoat={1}
+          clearcoatRoughness={0.03}
+          reflectivity={0.95}
+          transparent
+          opacity={0.34}
+          depthWrite={false}
+        />
+      </mesh>
+      {/* Soft calibrated ambient halo behind the mark */}
+      <mesh position={[0, 0, -0.58]} scale={[4.4, 4.4, 1]}>
         <planeGeometry args={[1, 1]} />
         <shaderMaterial
           uniforms={uniforms}
@@ -276,15 +298,15 @@ export default function BrandLogo3D({ size }: { size?: number } = {}) {
   return (
     <div ref={wrap} className="brand-3d" aria-hidden="true" style={size ? { width: size, height: size, margin: 0 } : undefined}>
       <Canvas
-        camera={{ position: [0, 0, 3.7], fov: 40 }}
+        camera={{ position: [0, 0, 3.65], fov: 38 }}
         dpr={[1, 2]}
         gl={{ antialias: true, alpha: true, powerPreference: "low-power" }}
         frameloop={reduced || !visible ? "demand" : "always"}
       >
         <Environment />
-        <ambientLight intensity={0.35} />
-        <directionalLight position={[2.4, 3, 4]} intensity={2.4} color="#d3dbff" />
-        <pointLight position={[-2.4, 0.6, 1.8]} intensity={6} color="#8b7bff" distance={9} />
+        <ambientLight intensity={0.4} color="#282f46" />
+        <directionalLight position={[2.6, 3.2, 3.8]} intensity={1.8} color="#fff1dc" />
+        <pointLight position={[-2.6, 0.8, 1.8]} intensity={4.2} color="#8b82ff" distance={9} />
         <Cog reduced={reduced} />
       </Canvas>
     </div>

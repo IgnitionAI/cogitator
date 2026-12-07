@@ -30,9 +30,9 @@ export default function AgentHead3D(props: { genome: AvatarGenome; working?: boo
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     renderer.setSize(size, size, false);
     const scene = makeStudio(renderer);
-    const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
-    camera.position.set(0, 0.1, 3.6);
-    camera.lookAt(0, 0.06, 0);
+    const camera = new THREE.PerspectiveCamera(27, 1, 0.1, 50);
+    camera.position.set(0, 0.08, 3.9);
+    camera.lookAt(0, 0.04, 0);
     const head = buildHead(props.genome);
     scene.add(head.root);
 

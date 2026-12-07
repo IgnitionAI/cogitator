@@ -3,762 +3,1112 @@ import * as THREE from "three";
 import type { AvatarGenome, AvatarType } from "./genome";
 import { getProceduralMaps } from "./materials";
 
-/**
- * Buste mécanique de précision (design industriel : Braun × Teenage Engineering × Leica × horlogerie).
- * 100 % procédural avec textures PBR générées (métal brossé, céramique sablée, moletage, grille acoustique,
- * verre saphir). Chaque archétype possède une silhouette et une architecture optique distinctes.
- */
-
-export interface AvatarState {
-  /** 0 = au repos, 1 = au travail. Interpolé par l'appelant. */
+export interface HeadState {
   work: number;
-  /** 0 = normal, 1 = en erreur. */
   err: number;
 }
 
-export interface AvatarHead {
+export interface HeadRig {
   root: THREE.Group;
-  update: (time: number, delta: number, state: AvatarState) => void;
-  dispose: () => void;
+  update(t: number, dt: number, state: HeadState): void;
+  dispose(): void;
 }
 
-const RED = new THREE.Color(0xff3b30);
-
-function smooth(a: number, b: number, x: number) {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
+interface OpticColors {
+  base: THREE.Color;
+  ring: THREE.Color;
+  halo: THREE.Color;
 }
 
-/** Profil d'engrenage de précision Cogitator (couronnes latérales et logo). */
-export function gearGeometry(teeth: number, rIn: number, rOut: number, hole: number, depth: number) {
-  const shape = new THREE.Shape();
-  const n = teeth * 18;
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2;
-    const r = rIn + (rOut - rIn) * smooth(-0.22, 0.48, Math.cos(a * teeth));
-    if (i) shape.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-    else shape.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+interface SkitariiSpec {
+  headgear: "ranger-hood" | "enginseer-hood" | "magos-cowl" | "vanguard-helm" | "sicarian-helm";
+  clothColor: number;
+  clothSheen: number;
+  ironColor: number;
+  opticColor: number;
+  haloCog: boolean;
+  puritySeals: number;
+}
+
+const SPECS: Record<AvatarType, SkitariiSpec> = {
+  // Skitarii Marshal — classic Mars crimson Ranger hood, brass Opus Machina cog-halo, electric cyan bionic goggles
+  intendant: {
+    headgear: "ranger-hood",
+    clothColor: 0x7d141a,
+    clothSheen: 0xba2b32,
+    ironColor: 0x525a68,
+    opticColor: 0x22e8ff,
+    haloCog: true,
+    puritySeals: 1,
+  },
+  // Tech-Priest Enginseer — pulled-back forge crimson hood over riveted cybernetic skull, huge forge-amber telescopic optic + servo-probe
+  artificier: {
+    headgear: "enginseer-hood",
+    clothColor: 0x741418,
+    clothSheen: 0xb22a30,
+    ironColor: 0x5a6272,
+    opticColor: 0xff7e1a,
+    haloCog: false,
+    puritySeals: 1,
+  },
+  // Skitarii Vanguard Alpha — crested iron sallet helmet, deep recessed crimson visor scanner, rad-filter canisters
+  sentinelle: {
+    headgear: "vanguard-helm",
+    clothColor: 0x7a141a,
+    clothSheen: 0xb52930,
+    ironColor: 0x5d6678,
+    opticColor: 0xff2824,
+    haloCog: false,
+    puritySeals: 1,
+  },
+  // Tech-Priest Dominus / Seer — tall crimson-plum Magos cowl, pale steel mask, tri-ocular arcane emerald-cyan optics, floating twin cog-halo
+  oracle: {
+    headgear: "magos-cowl",
+    clothColor: 0x671220,
+    clothSheen: 0xa42b44,
+    ironColor: 0x646d80,
+    opticColor: 0x18ffb8,
+    haloCog: true,
+    puritySeals: 2,
+  },
+  // Skitarii Ranger Marksman / Lexmechanic — deep Mars crimson Ranger hood, brass sniper scope, temple loupe turret, twin purity seals
+  archiviste: {
+    headgear: "ranger-hood",
+    clothColor: 0x82161d,
+    clothSheen: 0xc03038,
+    ironColor: 0x525b6a,
+    opticColor: 0x26e6ff,
+    haloCog: false,
+    puritySeals: 2,
+  },
+  // Skitarii Enhanced Data-Tether / Sicarian — domed gunmetal & brass combat helm, ice-cyan dual visor slits, dorsal radar mast
+  logisticien: {
+    headgear: "sicarian-helm",
+    clothColor: 0x76141a,
+    clothSheen: 0xb02a30,
+    ironColor: 0x596274,
+    opticColor: 0x30dcff,
+    haloCog: false,
+    puritySeals: 1,
+  },
+  // Skitarii Ranger Initiate — iconic Mars crimson Ranger hood, iron gas-mask, bright electric-cyan Ranger goggles
+  novice: {
+    headgear: "ranger-hood",
+    clothColor: 0x86171e,
+    clothSheen: 0xc4343c,
+    ironColor: 0x545d6c,
+    opticColor: 0x24e6ff,
+    haloCog: false,
+    puritySeals: 1,
+  },
+};
+
+/** Precision machined Opus Machina gear with crisp trapezoidal Mechanicus teeth. */
+export function gearGeometry(teeth: number, rootRadius: number, tipRadius: number, holeRadius: number, depth: number) {
+  const segments = teeth * 20;
+  const points: THREE.Vector2[] = [];
+  for (let i = 0; i < segments; i++) {
+    const angle = (i / segments) * Math.PI * 2;
+    const wave = Math.cos(teeth * angle);
+    const radius = THREE.MathUtils.lerp(rootRadius, tipRadius, THREE.MathUtils.smoothstep(wave, -0.08, 0.34));
+    points.push(new THREE.Vector2(Math.cos(angle) * radius, Math.sin(angle) * radius));
   }
-  shape.closePath();
-  if (hole) {
-    const path = new THREE.Path();
-    path.absarc(0, 0, hole, 0, Math.PI * 2, true);
-    shape.holes.push(path);
-  }
-  const geometry = new THREE.ExtrudeGeometry(shape, {
-    depth, bevelEnabled: true, bevelThickness: depth * 0.28, bevelSize: depth * 0.2, bevelSegments: 2, curveSegments: 24,
-  });
-  geometry.translate(0, 0, -depth / 2);
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-/** Rectangle aux coins arrondis (langage formel Braun / Teenage Engineering). */
-function roundedRectShape(w: number, h: number, r: number): THREE.Shape {
-  const hw = w / 2, hh = h / 2;
-  const cr = Math.min(r, hw * 0.95, hh * 0.95);
-  const s = new THREE.Shape();
-  s.moveTo(-hw + cr, -hh);
-  s.lineTo(hw - cr, -hh);
-  s.quadraticCurveTo(hw, -hh, hw, -hh + cr);
-  s.lineTo(hw, hh - cr);
-  s.quadraticCurveTo(hw, hh, hw - cr, hh);
-  s.lineTo(-hw + cr, hh);
-  s.quadraticCurveTo(-hw, hh, -hw, hh - cr);
-  s.lineTo(-hw, -hh + cr);
-  s.quadraticCurveTo(-hw, -hh, -hw + cr, -hh);
-  return s;
-}
-
-/** Boîtier extrudé à chanfreins nets, centré sur Z. */
-function chamferedBox(w: number, h: number, d: number, r: number, bevel = 0.022, segs = 3): THREE.ExtrudeGeometry {
-  const innerD = Math.max(0.01, d - bevel * 2);
-  const g = new THREE.ExtrudeGeometry(roundedRectShape(w - bevel * 2, h - bevel * 2, Math.max(0.01, r - bevel)), {
-    depth: innerD, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: segs, curveSegments: 24,
-  });
-  g.translate(0, 0, -innerD / 2);
-  g.computeVertexNormals();
-  return g;
-}
-
-/** Cadre biseauté évidé (lunette d'optique ou encadrement de visière). */
-function bezelFrame(w: number, h: number, r: number, border: number, depth: number, bevel = 0.01): THREE.ExtrudeGeometry {
-  const outer = roundedRectShape(w, h, r);
-  const hole = roundedRectShape(Math.max(0.02, w - border * 2), Math.max(0.02, h - border * 2), Math.max(0.008, r - border * 0.8));
-  outer.holes.push(hole);
-  const g = new THREE.ExtrudeGeometry(outer, {
-    depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 24,
+  const shape = new THREE.Shape(points);
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, holeRadius, 0, Math.PI * 2, true);
+  shape.holes.push(hole);
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: depth * 0.22,
+    bevelSize: (tipRadius - rootRadius) * 0.16,
+    bevelSegments: 2,
+    curveSegments: 16,
   });
   g.translate(0, 0, -depth / 2);
   g.computeVertexNormals();
   return g;
 }
 
-/** Profil de coque principale sculptée selon l'archétype (plus de sphère basique). */
-interface ChassisSpec {
-  w: number;
-  h: number;
-  d: number;
-  r: number;
-  bevel: number;
-  jawW: number;
-  jawH: number;
-  jawY: number;
-  hoodOffset: number;
-  bayW: number;
-  bayH: number;
-  bayY: number;
-  bayR: number;
-  ceramicTint: number;
-  earX: number;
+/**
+ * Sculpted Gothic Skitarii Ranger / Magos cowl mesh:
+ * wide overhanging front arch framing the shadowed cybernetic mask, organic side folds,
+ * dark shadowed lining, and crisp narrow Opus Machina cog-tooth border.
+ */
+function buildSculptedHood(
+  clothMat: THREE.Material,
+  innerClothMat: THREE.Material,
+  trimMat: THREE.Material,
+  pipingMat: THREE.Material,
+  opts: { tall?: boolean; pulledBack?: boolean },
+): THREE.Group {
+  const group = new THREE.Group();
+  const uSteps = 44;
+  const vSteps = 22;
+  const peakHeight = opts.tall ? 0.23 : 0.15;
+  const widthScale = opts.tall ? 0.96 : 1.03;
+  const heightScale = opts.tall ? 1.08 : 1.0;
+  const frontPull = opts.pulledBack ? -0.22 : 0.0;
+
+  const evalPoint = (u: number, v: number, inset: number): THREE.Vector3 => {
+    // Horseshoe arch: theta = 0 at top center brow peak, ±0.74π at lower cheek/collar hems
+    const theta = (u - 0.5) * Math.PI * 1.48;
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+
+    // Subtle Gothic hood point at the center apex (strongest at the front brow, softening backward)
+    const peak = Math.pow(Math.max(0, cosT), 3.6) * peakHeight * (1 - 0.45 * v);
+    // Lower cheeks flare gently outward to drape over the armored gorget/pauldrons
+    const flare = Math.pow(Math.max(0, -cosT), 1.5) * 0.14 * (1 - 0.55 * v);
+
+    // TRUE HOOD PROFILE: wide & open at v=0 (front face rim = 0.95), slightly fuller over crown (~1.04), closing smoothly to rear tail (0.10)
+    const profile = 0.95 * Math.cos(Math.pow(v, 1.42) * Math.PI * 0.47) + Math.sin(v * Math.PI) * 0.14;
+    const rX = (0.61 * profile + flare - inset) * widthScale;
+    const rY = (0.62 * profile + peak * 0.36 - inset) * heightScale;
+
+    // Gentle organic wool drapery folds along the cheeks
+    const fold = Math.sin(theta * 5.0 + v * 3.2) * 0.018 * Math.sin(v * Math.PI) * (0.3 + 0.7 * Math.abs(sinT));
+
+    const x = sinT * Math.max(0.05, rX + fold);
+    const y = 0.12 + cosT * Math.max(0.05, rY + fold * 0.35) + peak * 0.52 - Math.pow(v, 1.6) * 0.07;
+    // Dramatic brow overhang casting shadow over the glowing bionic optics
+    const frontZ = 0.38 + frontPull + Math.pow(Math.max(0, cosT), 1.5) * (opts.pulledBack ? 0.14 : 0.30);
+    const backZ = -0.74;
+    const z = THREE.MathUtils.lerp(frontZ, backZ, Math.pow(v, 0.94)) + inset * 0.3;
+    return new THREE.Vector3(x, y, z);
+  };
+
+  const makeLoft = (vMin: number, vMax: number, vSegs: number, inset: number, flip: boolean) => {
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    for (let iv = 0; iv <= vSegs; iv++) {
+      const vt = iv / vSegs;
+      const v = THREE.MathUtils.lerp(vMin, vMax, vt);
+      for (let iu = 0; iu <= uSteps; iu++) {
+        const u = iu / uSteps;
+        const p = evalPoint(u, v, inset);
+        positions.push(p.x, p.y, p.z);
+        uvs.push(u, vt);
+      }
+    }
+    const stride = uSteps + 1;
+    for (let iv = 0; iv < vSegs; iv++) {
+      for (let iu = 0; iu < uSteps; iu++) {
+        const a = iv * stride + iu;
+        const b = a + 1;
+        const c = a + stride;
+        const d = c + 1;
+        if (flip) {
+          indices.push(a, c, b, b, c, d);
+        } else {
+          indices.push(a, b, c, b, d, c);
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  };
+
+  // Outer Mars crimson twill cloth shell
+  group.add(new THREE.Mesh(makeLoft(0, 1, vSteps, 0, false), clothMat));
+  // Dark shadowed inner hood lining
+  group.add(new THREE.Mesh(makeLoft(0, 0.94, 14, 0.036, true), innerClothMat));
+  // Crisp narrow Opus Machina cog-tooth embroidered hem band along the front edge
+  group.add(new THREE.Mesh(makeLoft(0, 0.13, 6, -0.008, false), trimMat));
+
+  // Fine rolled antique-gold/ivory piping along the front arch lip
+  const rimPts: THREE.Vector3[] = [];
+  for (let iu = 0; iu <= 32; iu++) {
+    rimPts.push(evalPoint(iu / 32, 0.0, 0.012));
+  }
+  const rimCurve = new THREE.CatmullRomCurve3(rimPts);
+  group.add(new THREE.Mesh(new THREE.TubeGeometry(rimCurve, 44, 0.018, 10, false), pipingMat));
+
+  return group;
 }
 
-const SPECS: Record<AvatarType, ChassisSpec> = {
-  intendant: {
-    w: 0.9, h: 0.94, d: 0.78, r: 0.34, bevel: 0.068,
-    jawW: 0.6, jawH: 0.22, jawY: -0.34, hoodOffset: 0.02,
-    bayW: 0.62, bayH: 0.24, bayY: 0.1, bayR: 0.1, ceramicTint: 0x433f3e, earX: 0.47,
-  },
-  artificier: {
-    w: 0.94, h: 0.9, d: 0.8, r: 0.22, bevel: 0.055,
-    jawW: 0.64, jawH: 0.22, jawY: -0.33, hoodOffset: 0.02,
-    bayW: 0.68, bayH: 0.26, bayY: 0.09, bayR: 0.075, ceramicTint: 0x3b414e, earX: 0.49,
-  },
-  sentinelle: {
-    w: 0.96, h: 0.92, d: 0.84, r: 0.18, bevel: 0.052,
-    jawW: 0.68, jawH: 0.22, jawY: -0.34, hoodOffset: 0.05,
-    bayW: 0.76, bayH: 0.17, bayY: 0.1, bayR: 0.06, ceramicTint: 0x2f3440, earX: 0.5,
-  },
-  oracle: {
-    w: 0.84, h: 1.02, d: 0.76, r: 0.36, bevel: 0.078,
-    jawW: 0.5, jawH: 0.22, jawY: -0.37, hoodOffset: 0.02,
-    bayW: 0.56, bayH: 0.33, bayY: 0.11, bayR: 0.16, ceramicTint: 0x45495c, earX: 0.44,
-  },
-  archiviste: {
-    w: 0.98, h: 0.88, d: 0.78, r: 0.26, bevel: 0.058,
-    jawW: 0.62, jawH: 0.21, jawY: -0.33, hoodOffset: 0.02,
-    bayW: 0.72, bayH: 0.25, bayY: 0.1, bayR: 0.11, ceramicTint: 0x3f4754, earX: 0.51,
-  },
-  logisticien: {
-    w: 0.94, h: 0.9, d: 0.78, r: 0.16, bevel: 0.046,
-    jawW: 0.66, jawH: 0.22, jawY: -0.33, hoodOffset: 0.02,
-    bayW: 0.68, bayH: 0.21, bayY: 0.1, bayR: 0.055, ceramicTint: 0x383f4f, earX: 0.49,
-  },
-  novice: {
-    w: 0.9, h: 0.9, d: 0.76, r: 0.28, bevel: 0.062,
-    jawW: 0.6, jawH: 0.21, jawY: -0.33, hoodOffset: 0.02,
-    bayW: 0.64, bayH: 0.23, bayY: 0.1, bayR: 0.1, ceramicTint: 0x464c5a, earX: 0.47,
-  },
-};
+/**
+ * Iconic Skitarii Vanguard domed iron sallet helmet with recessed front visor cavity,
+ * tall curved brass dorsal crest, riveted brow band, and sloped armored cheek guards.
+ */
+function buildVanguardHelmet(
+  ironMat: THREE.Material,
+  darkIronMat: THREE.Material,
+  trimMat: THREE.Material,
+  opts: { tallCrest: boolean },
+): THREE.Group {
+  const g = new THREE.Group();
 
-/** Cou tourné au tour (LatheGeometry) : gorges de refroidissement et rotule de précision. */
-function neckColumnGeometry(): THREE.LatheGeometry {
-  const pts: THREE.Vector2[] = [
-    new THREE.Vector2(0.01, -0.36),
-    new THREE.Vector2(0.24, -0.36),
-    new THREE.Vector2(0.25, -0.32),
-    new THREE.Vector2(0.21, -0.28),
-    new THREE.Vector2(0.165, -0.24),
-    new THREE.Vector2(0.185, -0.20),
-    new THREE.Vector2(0.155, -0.17),
-    new THREE.Vector2(0.185, -0.14),
-    new THREE.Vector2(0.155, -0.11),
-    new THREE.Vector2(0.19, -0.07),
-    new THREE.Vector2(0.15, 0.0),
-    new THREE.Vector2(0.01, 0.0),
-  ];
-  const g = new THREE.LatheGeometry(pts, 40);
-  g.computeVertexNormals();
+  // Sculpted sallet dome with flattened front visor face so the glowing scanner/slits sit proud & unobstructed
+  const domeGeo = new THREE.SphereGeometry(0.58, 36, 28);
+  const pos = domeGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+    z *= 1.08;
+    x *= 0.96;
+    // Flare the lower rear nape guard outward
+    if (y < -0.1 && z < 0.05) {
+      const flare = Math.min(1, (-y - 0.1) * 1.9);
+      z -= flare * 0.14;
+      x *= 1 + flare * 0.14;
+    }
+    // Recess the front face below the brow band (y < 0.12) so the armored visor & gas-mask mount cleanly in front
+    if (z > 0.24 && y < 0.14) {
+      const blend = Math.min(1, (0.14 - y) * 5.0);
+      z = THREE.MathUtils.lerp(z, Math.min(z, 0.42), blend);
+    }
+    pos.setXYZ(i, x, y, z);
+  }
+  domeGeo.computeVertexNormals();
+  const dome = new THREE.Mesh(domeGeo, ironMat);
+  dome.position.set(0, 0.16, -0.04);
+  g.add(dome);
+
+  // Heavy riveted brass brow guard overhanging the visor slot
+  const browBand = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.585, 0.595, 0.10, 32, 1, true, -Math.PI * 0.62, Math.PI * 1.24),
+    trimMat,
+  );
+  browBand.position.set(0, 0.30, 0.01);
+  browBand.scale.set(0.96, 1, 1.05);
+  g.add(browBand);
+
+  // 7 steel brow rivets
+  const rivetGeo = new THREE.SphereGeometry(0.016, 10, 8);
+  for (let i = -3; i <= 3; i++) {
+    const a = i * 0.24;
+    const rv = new THREE.Mesh(rivetGeo, darkIronMat);
+    rv.position.set(Math.sin(a) * 0.568, 0.30, 0.01 + Math.cos(a) * 0.628);
+    g.add(rv);
+  }
+
+  // Tall curved Vanguard dorsal crest fin (or low armored ridge on Sicarian)
+  const crestShape = new THREE.Shape();
+  if (opts.tallCrest) {
+    crestShape.moveTo(0.54, 0.34);
+    crestShape.quadraticCurveTo(0.44, 0.85, 0.02, 0.98);
+    crestShape.quadraticCurveTo(-0.46, 0.94, -0.66, 0.52);
+    crestShape.lineTo(-0.54, 0.42);
+    crestShape.quadraticCurveTo(-0.26, 0.70, 0.02, 0.72);
+    crestShape.quadraticCurveTo(0.30, 0.68, 0.43, 0.34);
+    crestShape.closePath();
+  } else {
+    crestShape.moveTo(0.46, 0.36);
+    crestShape.quadraticCurveTo(0.26, 0.77, -0.04, 0.81);
+    crestShape.quadraticCurveTo(-0.42, 0.77, -0.60, 0.42);
+    crestShape.lineTo(-0.50, 0.36);
+    crestShape.quadraticCurveTo(-0.22, 0.66, -0.02, 0.68);
+    crestShape.quadraticCurveTo(0.24, 0.64, 0.36, 0.36);
+    crestShape.closePath();
+  }
+  const crestGeo = new THREE.ExtrudeGeometry(crestShape, {
+    depth: 0.052,
+    bevelEnabled: true,
+    bevelThickness: 0.014,
+    bevelSize: 0.014,
+    bevelSegments: 2,
+  });
+  crestGeo.translate(0, 0, -0.026);
+  crestGeo.rotateY(-Math.PI / 2);
+  const crest = new THREE.Mesh(crestGeo, trimMat);
+  crest.position.set(0, 0.04, 0.0);
+  g.add(crest);
+
+  const innerCrest = new THREE.Mesh(crestGeo, darkIronMat);
+  innerCrest.position.set(0, 0.04, 0.0);
+  innerCrest.scale.set(1.25, 0.92, 0.92);
+  g.add(innerCrest);
+
+  // Sloped armored cheek plates angling down around the visor & vocoder
+  for (const side of [-1, 1]) {
+    const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.40, 0.34), ironMat);
+    cheek.position.set(side * 0.44, -0.02, 0.26);
+    cheek.rotation.set(0.1, side * 0.48, side * -0.15);
+    g.add(cheek);
+
+    const cheekTrim = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.39, 0.35), trimMat);
+    cheekTrim.position.set(side * 0.38, -0.02, 0.29);
+    cheekTrim.rotation.set(0.1, side * 0.48, side * -0.15);
+    g.add(cheekTrim);
+  }
+
   return g;
 }
 
-export function buildHead(g: AvatarGenome): AvatarHead {
+/** Stepped telescopic Mechanicus bionic camera-lens assembly (knurled brass barrel, electric glowing iris, domed crystal). */
+function buildBionicOptic(
+  radius: number,
+  depth: number,
+  barrelMat: THREE.Material,
+  darkMat: THREE.Material,
+  glowMat: THREE.MeshStandardMaterial,
+  coreMat: THREE.MeshBasicMaterial,
+  glassMat: THREE.Material,
+  haloMat: THREE.SpriteMaterial,
+): THREE.Group {
+  const g = new THREE.Group();
+
+  // Riveted mounting collar
+  const flange = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.32, radius * 1.42, depth * 0.34, 24), darkMat);
+  flange.rotation.x = Math.PI / 2;
+  flange.position.z = depth * 0.14;
+  g.add(flange);
+
+  // Knurled stepped brass barrel
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.12, radius * 1.24, depth * 0.72, 28), barrelMat);
+  barrel.rotation.x = Math.PI / 2;
+  barrel.position.z = depth * 0.5;
+  g.add(barrel);
+
+  // Front beveled lens lip
+  const bezel = new THREE.Mesh(new THREE.TorusGeometry(radius * 1.04, radius * 0.125, 14, 32), barrelMat);
+  bezel.position.z = depth * 0.86;
+  g.add(bezel);
+
+  // Deep optical well
+  const well = new THREE.Mesh(new THREE.CircleGeometry(radius * 0.94, 24), darkMat);
+  well.position.z = depth * 0.74;
+  g.add(well);
+
+  // Electric glowing bionic lens disc + crisp bright iris ring + center glint
+  const lensCore = new THREE.Mesh(new THREE.CircleGeometry(radius * 0.78, 24), glowMat);
+  lensCore.position.z = depth * 0.80;
+  g.add(lensCore);
+
+  const iris = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.62, radius * 0.085, 10, 28), coreMat);
+  iris.position.z = depth * 0.84;
+  g.add(iris);
+
+  const hotspot = new THREE.Mesh(new THREE.CircleGeometry(radius * 0.26, 18), coreMat);
+  hotspot.position.z = depth * 0.855;
+  g.add(hotspot);
+
+  // Thin clear crystal dome catching subtle studio glint without dimming the glowing optic
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(radius * 0.92, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.38), glassMat);
+  dome.rotation.x = Math.PI / 2;
+  dome.position.z = depth * 0.66;
+  g.add(dome);
+
+  // Crisp bionic lens bloom sprite
+  const halo = new THREE.Sprite(haloMat);
+  halo.scale.set(radius * 4.2, radius * 4.2, 1);
+  halo.position.z = depth * 0.98;
+  g.add(halo);
+
+  return g;
+}
+
+/** Faceted iron Skitarii gas-mask respirator snout with proud vertical brass louvres & corrugated cheek hoses. */
+function buildVocoderMask(
+  ironMat: THREE.Material,
+  darkMat: THREE.Material,
+  trimMat: THREE.Material,
+  hoseMat: THREE.Material,
+): THREE.Group {
+  const g = new THREE.Group();
+
+  // Faceted armored muzzle housing
+  const snout = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.255, 0.28, 6), ironMat);
+  snout.rotation.set(Math.PI / 2 + 0.16, Math.PI / 6, 0);
+  snout.scale.set(1.16, 1.0, 0.88);
+  snout.position.set(0, -0.20, 0.35);
+  g.add(snout);
+
+  // Pitch-black recessed acoustic chamber behind the vertical brass slats
+  const chamber = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.165, 0.045), darkMat);
+  chamber.position.set(0, -0.21, 0.47);
+  chamber.rotation.x = 0.16;
+  g.add(chamber);
+
+  // Proud brass vocoder frame + 5 vertical respirator grille slats
+  const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.295, 0.028, 0.042), trimMat);
+  topBar.position.set(0, -0.125, 0.495);
+  topBar.rotation.x = 0.16;
+  g.add(topBar);
+  const botBar = new THREE.Mesh(new THREE.BoxGeometry(0.235, 0.028, 0.042), trimMat);
+  botBar.position.set(0, -0.295, 0.468);
+  botBar.rotation.x = 0.16;
+  g.add(botBar);
+
+  for (let i = -2; i <= 2; i++) {
+    const slat = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.165, 0.036), trimMat);
+    slat.position.set(i * 0.052, -0.21, 0.492 - Math.abs(i) * 0.006);
+    slat.rotation.x = 0.16;
+    g.add(slat);
+  }
+
+  // Armored nose-bridge ridge rising between the bionic optics
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.22, 0.14), ironMat);
+  bridge.position.set(0, -0.01, 0.36);
+  bridge.rotation.x = -0.20;
+  g.add(bridge);
+  const bridgeRidge = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.20, 0.032), trimMat);
+  bridgeRidge.position.set(0, 0.0, 0.43);
+  bridgeRidge.rotation.x = -0.20;
+  g.add(bridgeRidge);
+
+  // Twin circular cheek rad-filter canisters + corrugated black rebreather hoses looping into the armored gorget
+  for (const side of [-1, 1]) {
+    const canister = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.105, 0.11, 20), trimMat);
+    canister.position.set(side * 0.25, -0.20, 0.32);
+    canister.rotation.set(Math.PI / 2 + 0.15, 0, side * -0.58);
+    g.add(canister);
+
+    const canisterCap = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.04, 16), darkMat);
+    canisterCap.position.set(side * 0.285, -0.205, 0.355);
+    canisterCap.rotation.set(Math.PI / 2 + 0.15, 0, side * -0.58);
+    g.add(canisterCap);
+
+    // Corrugated breathing hose curving cleanly from canister into the solid armored chest gorget
+    const hoseCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * 0.26, -0.22, 0.32),
+      new THREE.Vector3(side * 0.42, -0.33, 0.29),
+      new THREE.Vector3(side * 0.44, -0.52, 0.21),
+      new THREE.Vector3(side * 0.30, -0.66, 0.22),
+    ]);
+    const hose = new THREE.Mesh(new THREE.TubeGeometry(hoseCurve, 32, 0.056, 12, false), hoseMat);
+    g.add(hose);
+
+    // Brass compression ferrules at both ends of each hose
+    const upperClamp = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.05, 16), trimMat);
+    upperClamp.position.set(side * 0.32, -0.25, 0.31);
+    upperClamp.rotation.z = side * 0.9;
+    g.add(upperClamp);
+
+    const lowerClamp = new THREE.Mesh(new THREE.CylinderGeometry(0.076, 0.084, 0.065, 16), trimMat);
+    lowerClamp.position.set(side * 0.31, -0.64, 0.22);
+    lowerClamp.rotation.z = side * -0.68;
+    g.add(lowerClamp);
+  }
+
+  return g;
+}
+
+/** Solid armored Mechanicus chestplate/gorget + heavy draped Mars crimson shoulder mantle with cog-tooth hem. */
+function buildGorgetMantle(
+  clothMat: THREE.Material,
+  trimTexMat: THREE.Material,
+  ironMat: THREE.Material,
+  trimMat: THREE.Material,
+  darkMat: THREE.Material,
+): THREE.Group {
+  const g = new THREE.Group();
+
+  // Inner hydraulic neck cylinder
+  const neckCore = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 0.40, 24), darkMat);
+  neckCore.position.y = -0.48;
+  g.add(neckCore);
+
+  // Solid stepped armored gunmetal gorget & upper breastplate (closed bottom so zero hollow gaps)
+  const gorgetPts = [
+    new THREE.Vector2(0.01, -0.88),
+    new THREE.Vector2(0.58, -0.88),
+    new THREE.Vector2(0.62, -0.74),
+    new THREE.Vector2(0.50, -0.60),
+    new THREE.Vector2(0.46, -0.50),
+    new THREE.Vector2(0.32, -0.44),
+  ];
+  const gorget = new THREE.Mesh(new THREE.LatheGeometry(gorgetPts, 32), ironMat);
+  gorget.scale.set(1.04, 1, 0.86);
+  g.add(gorget);
+
+  // Brass rim ring around the armored gorget lip
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.025, 12, 36), trimMat);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = -0.51;
+  rim.scale.set(1.04, 0.88, 1);
+  g.add(rim);
+
+  // Heavy tailored Mars crimson shoulder mantle wrapping smoothly over rounded pauldrons and tucking cleanly underneath
+  const mantlePts = [
+    new THREE.Vector2(0.56, -0.88),
+    new THREE.Vector2(0.76, -0.86),
+    new THREE.Vector2(0.84, -0.78),
+    new THREE.Vector2(0.78, -0.66),
+    new THREE.Vector2(0.58, -0.56),
+    new THREE.Vector2(0.45, -0.53),
+  ];
+  const mantle = new THREE.Mesh(new THREE.LatheGeometry(mantlePts, 36), clothMat);
+  mantle.scale.set(1.06, 1, 0.84);
+  g.add(mantle);
+
+  // Narrow ivory-gold cog-tooth hem band wrapping cleanly along the lower mantle curve
+  const hemPts = [
+    new THREE.Vector2(0.765, -0.862),
+    new THREE.Vector2(0.848, -0.782),
+    new THREE.Vector2(0.812, -0.715),
+  ];
+  const hem = new THREE.Mesh(new THREE.LatheGeometry(hemPts, 36), trimTexMat);
+  hem.scale.set(1.066, 1, 0.846);
+  g.add(hem);
+
+  // Central Opus Machina brass cog clasp mounted on the breastplate
+  const clasp = new THREE.Mesh(gearGeometry(8, 0.088, 0.12, 0.044, 0.036), trimMat);
+  clasp.position.set(0, -0.63, 0.46);
+  clasp.rotation.x = -0.20;
+  g.add(clasp);
+  const claspCenter = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.04, 16), darkMat);
+  claspCenter.rotation.x = Math.PI / 2 - 0.20;
+  claspCenter.position.set(0, -0.63, 0.464);
+  g.add(claspCenter);
+
+  return g;
+}
+
+/** Sculpted crimson wax purity seal with curved litany parchment strip. */
+function buildPuritySeal(waxMat: THREE.Material, parchmentMat: THREE.Material, trimMat: THREE.Material): THREE.Group {
+  const g = new THREE.Group();
+
+  const wax = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.062, 0.024, 18), waxMat);
+  wax.rotation.x = Math.PI / 2;
+  g.add(wax);
+  const stamp = new THREE.Mesh(new THREE.TorusGeometry(0.034, 0.008, 8, 18), trimMat);
+  stamp.position.z = 0.012;
+  g.add(stamp);
+
+  const ribbonGeo = new THREE.PlaneGeometry(0.072, 0.24, 2, 12);
+  const rPos = ribbonGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < rPos.count; i++) {
+    const y = rPos.getY(i);
+    const t = (0.12 - y) / 0.24;
+    rPos.setZ(i, Math.sin(t * Math.PI * 1.4) * 0.022 + t * 0.014);
+    rPos.setX(i, rPos.getX(i) + Math.sin(t * Math.PI) * 0.012);
+  }
+  ribbonGeo.computeVertexNormals();
+  const ribbon = new THREE.Mesh(ribbonGeo, parchmentMat);
+  ribbon.position.set(0.004, -0.13, -0.004);
+  g.add(ribbon);
+
+  return g;
+}
+
+/** Builds a complete Warhammer 40K Adeptus Mechanicus Skitarii bust rig for the given agent genome. */
+export function buildHead(genome: AvatarGenome): HeadRig {
+  const spec = SPECS[genome.type];
   const maps = getProceduralMaps();
-  const spec = SPECS[g.type];
+  const sharedTextures = new Set<THREE.Texture>(Object.values(maps));
+
   const root = new THREE.Group();
-  const head = new THREE.Group();
-  root.add(head);
+  const body = new THREE.Group();
+  root.add(body);
 
-  // Teinte optique calibrée (précise et lisible, jamais criarde ni cramée en blanc).
-  const optic = new THREE.Color().setHSL(g.hue, 0.82, 0.6);
+  // Vivid Mechanicus optic color (slight deterministic hue tint per agent while preserving iconic palette)
+  const opticBase = new THREE.Color(spec.opticColor);
+  const hsl = { h: 0, s: 0, l: 0 };
+  opticBase.getHSL(hsl);
+  const jitter = (genome.hue - 0.5) * 0.04;
+  opticBase.setHSL((hsl.h + jitter + 1) % 1, Math.min(1.0, hsl.s + 0.05), Math.max(0.55, hsl.l));
 
-  // ---------- Matériaux PBR industriels ----------
-  const chassisM = new THREE.MeshPhysicalMaterial({
-    color: spec.ceramicTint,
-    metalness: 0.34,
-    roughness: 0.46 + g.wear * 0.07,
-    clearcoat: 0.28,
-    clearcoatRoughness: 0.36,
-    bumpMap: maps.ceramicBump,
-    bumpScale: 0.0045,
-  });
+  const colors: OpticColors = {
+    base: opticBase,
+    ring: opticBase.clone().lerp(new THREE.Color(0xffffff), 0.62),
+    halo: opticBase.clone(),
+  };
+  const errColor = new THREE.Color(0xff1e1a);
+  const errRing = new THREE.Color(0xffc8c0);
 
-  const darkFrameM = new THREE.MeshStandardMaterial({
-    color: 0x161922,
-    metalness: 0.58,
-    roughness: 0.5,
-    bumpMap: maps.ceramicBump,
-    bumpScale: 0.003,
-  });
+  const metalColor = new THREE.Color(genome.metal).lerp(new THREE.Color(0xd2a452), 0.36);
 
-  const brushedMetalM = new THREE.MeshStandardMaterial({
-    color: g.metal,
-    metalness: 0.96,
-    roughness: 0.24 + g.wear * 0.09,
-    bumpMap: maps.brushedBump,
-    bumpScale: 0.007,
-    roughnessMap: maps.brushedRough,
-  });
-
-  const satinTitaniumM = new THREE.MeshStandardMaterial({
-    color: g.type === "intendant" ? g.metal : 0x8690a3,
-    metalness: 0.92,
-    roughness: g.type === "intendant" ? 0.22 : 0.3,
-    bumpMap: maps.brushedBump,
-    bumpScale: 0.005,
-    roughnessMap: maps.brushedRough,
-  });
-
-  const knurledM = new THREE.MeshStandardMaterial({
-    color: g.metal,
-    metalness: 0.94,
-    roughness: 0.3,
-    bumpMap: maps.knurlBump,
+  const clothMat = new THREE.MeshPhysicalMaterial({
+    color: spec.clothColor,
+    roughness: 0.86,
+    metalness: 0.04,
+    sheen: 0.68,
+    sheenRoughness: 0.60,
+    sheenColor: new THREE.Color(spec.clothSheen),
+    bumpMap: maps.clothBump,
     bumpScale: 0.018,
   });
 
-  const opticalVoidM = new THREE.MeshStandardMaterial({
-    color: 0x050609,
-    metalness: 0.2,
-    roughness: 0.75,
+  const innerClothMat = new THREE.MeshStandardMaterial({
+    color: 0x120305,
+    roughness: 0.96,
+    metalness: 0.02,
   });
 
-  const smokedGlassM = new THREE.MeshPhysicalMaterial({
-    color: 0x0b0f1c,
-    metalness: 0.06,
+  const cogTrimTexMat = new THREE.MeshPhysicalMaterial({
+    map: maps.cogTrimColor,
+    bumpMap: maps.cogTrimBump,
+    bumpScale: 0.014,
+    roughness: 0.74,
+    metalness: 0.14,
+    sheen: 0.28,
+    sheenColor: new THREE.Color(0xffe8c2),
+  });
+
+  const pipingMat = new THREE.MeshStandardMaterial({
+    color: 0xcab68e,
+    roughness: 0.48,
+    metalness: 0.42,
+  });
+
+  const ironMat = new THREE.MeshStandardMaterial({
+    color: spec.ironColor,
+    metalness: 0.84,
+    roughness: 0.34 + genome.wear * 0.12,
+    bumpMap: maps.weatheredBump,
+    bumpScale: 0.01,
+  });
+
+  const darkIronMat = new THREE.MeshStandardMaterial({
+    color: 0x161920,
+    metalness: 0.72,
+    roughness: 0.44,
+    bumpMap: maps.weatheredBump,
+    bumpScale: 0.008,
+  });
+
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: metalColor,
+    metalness: 0.92,
+    roughness: 0.27 + genome.wear * 0.1,
+    bumpMap: maps.brushedBump,
+    bumpScale: 0.009,
+    roughnessMap: maps.brushedRough,
+  });
+
+  const knurlMat = new THREE.MeshStandardMaterial({
+    color: metalColor.clone().multiplyScalar(0.92),
+    metalness: 0.94,
+    roughness: 0.25,
+    bumpMap: maps.knurlBump,
+    bumpScale: 0.016,
+  });
+
+  const hoseMat = new THREE.MeshStandardMaterial({
+    color: 0x262a33,
+    metalness: 0.46,
+    roughness: 0.44,
+    bumpMap: maps.hoseBump,
+    bumpScale: 0.038,
+  });
+
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x142030,
+    metalness: 0.05,
     roughness: 0.04,
     clearcoat: 1.0,
     clearcoatRoughness: 0.03,
-    reflectivity: 0.96,
+    reflectivity: 0.95,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.18,
     depthWrite: false,
   });
 
-  const grilleM = new THREE.MeshStandardMaterial({
-    map: maps.grilleColor,
-    bumpMap: maps.grilleBump,
-    bumpScale: 0.016,
-    metalness: 0.58,
-    roughness: 0.4,
+  const waxMat = new THREE.MeshStandardMaterial({
+    color: 0x9c1620,
+    roughness: 0.42,
+    metalness: 0.08,
   });
 
-  const lit: THREE.MeshStandardMaterial[] = [];
-  const glows: Array<{ sprite: THREE.Sprite; base: number }> = [];
-  const ticks: Array<(t: number, dt: number, w: number) => void> = [];
+  const parchmentMat = new THREE.MeshStandardMaterial({
+    map: maps.parchmentColor,
+    roughness: 0.88,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+  });
 
-  const makeLitMat = (intensity = 2.0) => {
-    const m = new THREE.MeshStandardMaterial({
-      color: optic.clone().multiplyScalar(0.45),
-      emissive: optic.clone(),
-      emissiveIntensity: intensity,
-      roughness: 0.18,
-      metalness: 0.08,
-    });
-    lit.push(m);
-    return m;
-  };
+  // toneMapped: false keeps electric cyan / Martian red / forge-amber / emerald optics razor-vivid under ACESFilmic!
+  const opticGlowMat = new THREE.MeshStandardMaterial({
+    color: colors.base,
+    emissive: colors.base,
+    emissiveIntensity: 1.35,
+    roughness: 0.15,
+    metalness: 0.05,
+    toneMapped: false,
+  });
 
-  const makeGlowSprite = (parent: THREE.Object3D, scale: number) => {
-    const material = new THREE.SpriteMaterial({
-      map: maps.glow,
-      color: optic.clone(),
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      transparent: true,
-      opacity: 0.45,
-    });
-    const sprite = new THREE.Sprite(material);
-    sprite.scale.setScalar(scale);
-    parent.add(sprite);
-    glows.push({ sprite, base: scale });
-    return sprite;
-  };
+  const opticCoreMat = new THREE.MeshBasicMaterial({ color: colors.ring, toneMapped: false });
+  const haloMat = new THREE.SpriteMaterial({
+    map: maps.glow,
+    color: colors.halo,
+    transparent: true,
+    opacity: 0.62,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
 
-  /** Assemblage optique Leica : fût moleté, baffle profond, anneau iris fin, pupille, verre saphir bombé. */
-  function buildLens(opts: {
-    parent: THREE.Object3D;
-    x: number;
-    y: number;
-    z: number;
-    radius: number;
-    barrelDepth?: number;
-    knurled?: boolean;
-    glowScale?: number;
-  }) {
-    const { parent, x, y, z, radius, barrelDepth = 0.045, knurled = false } = opts;
-    const gLens = new THREE.Group();
-    gLens.position.set(x, y, z);
-    parent.add(gLens);
+  const animatedGears: Array<{ mesh: THREE.Object3D; dir: number; speed: number }> = [];
+  const leds: THREE.MeshStandardMaterial[] = [];
+  let scanner: THREE.Group | null = null;
+  let haloRings: THREE.Group | null = null;
+  let servoProbe: THREE.Group | null = null;
+  let radarMast: THREE.Group | null = null;
 
-    // Fût externe usiné
-    const barrel = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius * 1.16, radius * 1.22, barrelDepth, 36),
-      knurled ? knurledM : satinTitaniumM,
-    );
-    barrel.rotation.x = Math.PI / 2;
-    barrel.position.z = barrelDepth * 0.35;
-    gLens.add(barrel);
+  // ── 1. Solid Armored Gorget & Heavy Draped Mars Crimson Shoulder Mantle ──
+  body.add(buildGorgetMantle(clothMat, cogTrimTexMat, ironMat, trimMat, darkIronMat));
 
-    // Lunette biseautée en métal brossé
-    const bezel = new THREE.Mesh(new THREE.TorusGeometry(radius * 1.08, radius * 0.12, 14, 42), brushedMetalM);
-    bezel.position.z = barrelDepth * 0.85;
-    gLens.add(bezel);
+  // ── 2. Inner Cybernetic Cranium & Shadowed Faceplate Core ──
+  const skullCore = new THREE.Mesh(new THREE.SphereGeometry(0.45, 28, 22), darkIronMat);
+  skullCore.scale.set(0.95, 1.05, 0.96);
+  skullCore.position.set(0, 0.10, 0.02);
+  body.add(skullCore);
 
-    // Chambre optique noire profonde
-    const well = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.96, radius * 0.72, barrelDepth * 0.9, 32), opticalVoidM);
-    well.rotation.x = Math.PI / 2;
-    well.position.z = barrelDepth * 0.35;
-    gLens.add(well);
+  // Armored gunmetal skull-mask seated inside the hood/helmet shadow
+  const faceMask = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.28, 0.42, 8), ironMat);
+  faceMask.scale.set(1.02, 1.0, 0.72);
+  faceMask.position.set(0, 0.09, 0.20);
+  body.add(faceMask);
 
-    // Anneau iris lumineux calibré (net, sans bavure blanche)
-    const iris = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.62, radius * 0.135, 12, 36), makeLitMat(2.25));
-    iris.position.z = barrelDepth * 0.64;
-    gLens.add(iris);
+  // Dark recessed orbital cavity so electric bionic lenses pop out of the shadow
+  const socketCavity = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.22, 0.12), darkIronMat);
+  socketCavity.position.set(0, 0.16, 0.34);
+  body.add(socketCavity);
 
-    // Micro-pupille centrale discrète
-    const core = new THREE.Mesh(new THREE.CircleGeometry(radius * 0.24, 24), makeLitMat(1.4));
-    core.position.z = barrelDepth * 0.56;
-    gLens.add(core);
+  // ── 3. Gas-Mask Respirator Snout & Corrugated Rebreather Hoses ──
+  body.add(buildVocoderMask(ironMat, darkIronMat, trimMat, hoseMat));
 
-    // Verre saphir bombé devant l'optique (attrape le reflet net du studio)
-    const crystal = new THREE.Mesh(
-      new THREE.SphereGeometry(radius * 0.98, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.34),
-      smokedGlassM,
-    );
-    crystal.rotation.x = Math.PI / 2;
-    crystal.position.z = barrelDepth * 0.45;
-    gLens.add(crystal);
-
-    // Halo subtil calibré
-    const halo = makeGlowSprite(gLens, opts.glowScale ?? radius * 3.4);
-    halo.position.z = barrelDepth + 0.02;
-
-    return { group: gLens, iris, halo };
+  // ── 4. Archetype Headgear (Sculpted Ranger Hood / Magos Cowl / Vanguard Sallet Helm) ──
+  if (spec.headgear === "ranger-hood") {
+    body.add(buildSculptedHood(clothMat, innerClothMat, cogTrimTexMat, pipingMat, { tall: false, pulledBack: false }));
+  } else if (spec.headgear === "magos-cowl") {
+    body.add(buildSculptedHood(clothMat, innerClothMat, cogTrimTexMat, pipingMat, { tall: true, pulledBack: false }));
+  } else if (spec.headgear === "enginseer-hood") {
+    body.add(buildSculptedHood(clothMat, innerClothMat, cogTrimTexMat, pipingMat, { tall: false, pulledBack: true }));
+    const cyberBrow = new THREE.Mesh(new THREE.SphereGeometry(0.47, 28, 20, 0, Math.PI * 2, 0, Math.PI * 0.54), ironMat);
+    cyberBrow.position.set(0, 0.16, 0.06);
+    body.add(cyberBrow);
+    const skullSeam = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.34, 0.50), trimMat);
+    skullSeam.position.set(0, 0.46, 0.12);
+    body.add(skullSeam);
+    for (let i = -2; i <= 2; i++) {
+      const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.028, 8), trimMat);
+      bolt.rotation.x = Math.PI / 2;
+      bolt.position.set(i * 0.11, 0.35, 0.44 - Math.abs(i) * 0.04);
+      body.add(bolt);
+    }
+  } else if (spec.headgear === "vanguard-helm") {
+    body.add(buildVanguardHelmet(ironMat, darkIronMat, trimMat, { tallCrest: true }));
+  } else if (spec.headgear === "sicarian-helm") {
+    body.add(buildVanguardHelmet(ironMat, darkIronMat, trimMat, { tallCrest: false }));
   }
 
-  // ---------- 1. Châssis multi-pièces sculpté ----------
-  const frontZ = spec.d / 2;
+  // ── 5. Archetype-Specific Bionic Optics & Iconic Mechanicus Augmetics ──
+  if (genome.type === "sentinelle") {
+    // Vanguard Alpha armored visor recessed cleanly on the front face (proud of the recessed helmet dome!)
+    const visorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.16, 0.14), trimMat);
+    visorFrame.position.set(0, 0.14, 0.47);
+    body.add(visorFrame);
+    const visorSlit = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.105, 0.15), darkIronMat);
+    visorSlit.position.set(0, 0.14, 0.476);
+    body.add(visorSlit);
 
-  // Noyau sombre interne (crée des lignes de joint nettes entre coque, face et menton)
-  const coreBlock = new THREE.Mesh(
-    chamferedBox(spec.w * 0.9, spec.h * 0.86, spec.d * 0.86, spec.r * 0.86, 0.04, 2),
-    darkFrameM,
-  );
-  coreBlock.position.set(0, 0.03, -0.04);
-  head.add(coreBlock);
-
-  // Coque principale en céramique anodisée satinée
-  const shellMain = new THREE.Mesh(
-    chamferedBox(spec.w, spec.h * 0.8, spec.d * 0.88, spec.r, spec.bevel, 4),
-    chassisM,
-  );
-  shellMain.position.set(0, 0.07, -0.02);
-  head.add(shellMain);
-
-  // Couronne supérieure intégrée (suit le rayon de la coque, sans effet « brique posée »)
-  const browCap = new THREE.Mesh(
-    chamferedBox(spec.w * 0.84, 0.11, spec.d * 0.7 + spec.hoodOffset, spec.r * 0.9, 0.032, 3),
-    g.type === "sentinelle" ? darkFrameM : satinTitaniumM,
-  );
-  browCap.position.set(0, spec.h * 0.45, -0.01 + spec.hoodOffset * 0.45);
-  head.add(browCap);
-
-  // Liseré de séparation en métal du fournisseur (signature horlogère)
-  const accentBand = new THREE.Mesh(
-    bezelFrame(spec.w * 0.9, spec.h * 0.56, spec.r * 0.8, 0.022, 0.03, 0.008),
-    brushedMetalM,
-  );
-  accentBand.position.set(0, 0.1, frontZ - 0.06);
-  head.add(accentBand);
-
-  // Bloc menton / mâchoire usinée en relief devant le noyau
-  const jaw = new THREE.Mesh(
-    chamferedBox(spec.jawW, spec.jawH, spec.d * 0.72, 0.095, 0.028, 3),
-    g.type === "intendant" ? brushedMetalM : chassisM,
-  );
-  jaw.position.set(0, spec.jawY, 0.07);
-  head.add(jaw);
-
-  // Encadrement + matrice acoustique perforée Braun (affleurante devant le menton)
-  const grilleW = spec.jawW * 0.58;
-  const grilleH = 0.11;
-  const grilleZ = 0.07 + spec.d * 0.36;
-  const grilleFrame = new THREE.Mesh(
-    bezelFrame(grilleW + 0.028, grilleH + 0.028, 0.036, 0.014, 0.022, 0.005),
-    satinTitaniumM,
-  );
-  grilleFrame.position.set(0, spec.jawY + 0.004, grilleZ);
-  head.add(grilleFrame);
-
-  const grillePlate = new THREE.Mesh(new THREE.PlaneGeometry(grilleW, grilleH), grilleM);
-  grillePlate.position.set(0, spec.jawY + 0.004, grilleZ + 0.008);
-  head.add(grillePlate);
-
-  // Micro-vis fraisées aux angles de la façade (précision horlogère)
-  const screwGeo = new THREE.CylinderGeometry(0.013, 0.013, 0.014, 6);
-  screwGeo.rotateX(Math.PI / 2);
-  const sx = spec.w * 0.37;
-  for (const [x, y, z] of [
-    [-sx, 0.33, frontZ - 0.035],
-    [sx, 0.33, frontZ - 0.035],
-    [-spec.jawW * 0.4, spec.jawY + 0.01, grilleZ - 0.006],
-    [spec.jawW * 0.4, spec.jawY + 0.01, grilleZ - 0.006],
-  ] as const) {
-    const screw = new THREE.Mesh(screwGeo, brushedMetalM);
-    screw.position.set(x, y, z);
-    head.add(screw);
-  }
-
-  // ---------- 2. Baie optique encastrée ----------
-  const bayZ = frontZ - 0.04;
-  const bayBack = new THREE.Mesh(
-    chamferedBox(spec.bayW, spec.bayH, 0.04, spec.bayR, 0.008, 2),
-    opticalVoidM,
-  );
-  bayBack.position.set(0, spec.bayY, bayZ - 0.01);
-  head.add(bayBack);
-
-  const bayBezel = new THREE.Mesh(
-    bezelFrame(spec.bayW + 0.048, spec.bayH + 0.048, spec.bayR + 0.02, 0.024, 0.045, 0.01),
-    g.type === "intendant" || g.type === "oracle" ? brushedMetalM : satinTitaniumM,
-  );
-  bayBezel.position.set(0, spec.bayY, bayZ + 0.01);
-  head.add(bayBezel);
-
-  // ---------- 3. Optiques & pièces signature par archétype ----------
-  let scannerBar: THREE.Mesh | null = null;
-  let scannerHalo: THREE.Sprite | null = null;
-  let turret: THREE.Group | null = null;
-  let monocleBarrel: THREE.Group | null = null;
-
-  if (g.type === "sentinelle") {
-    // Visière blindée incurvée + barre scanner laser de précision derrière le verre fumé
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(spec.bayW * 0.86, 0.012, 0.008), darkFrameM);
-    rail.position.set(0, spec.bayY, bayZ + 0.01);
-    head.add(rail);
-
-    // Graduations télémétriques discrètes
-    const tickMat = makeLitMat(0.35);
-    for (let i = -5; i <= 5; i++) {
-      const tick = new THREE.Mesh(new THREE.BoxGeometry(0.008, i % 5 === 0 ? 0.045 : 0.024, 0.004), tickMat);
-      tick.position.set(i * 0.056, spec.bayY, bayZ + 0.012);
-      head.add(tick);
+    // Subtle targeting reticle graduation ticks
+    for (let i = -3; i <= 3; i++) {
+      const tick = new THREE.Mesh(new THREE.BoxGeometry(0.008, i === 0 ? 0.075 : 0.042, 0.012), trimMat);
+      tick.position.set(i * 0.076, 0.14, 0.553);
+      body.add(tick);
     }
 
-    scannerBar = new THREE.Mesh(chamferedBox(0.11, 0.036, 0.016, 0.014, 0.005, 2), makeLitMat(2.2));
-    scannerBar.position.set(0, spec.bayY, bayZ + 0.02);
-    head.add(scannerBar);
-    scannerHalo = makeGlowSprite(head, 0.34);
-    scannerHalo.position.set(0, spec.bayY, bayZ + 0.055);
+    // Vivid sweeping crimson laser scanner eye
+    scanner = new THREE.Group();
+    scanner.position.set(0, 0.14, 0.558);
+    const scanBar = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.056, 0.02), opticGlowMat);
+    scanner.add(scanBar);
+    const scanCore = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.028, 0.024), opticCoreMat);
+    scanner.add(scanCore);
+    const scanHalo = new THREE.Sprite(haloMat);
+    scanHalo.scale.set(0.54, 0.28, 1);
+    scanHalo.position.z = 0.025;
+    scanner.add(scanHalo);
+    body.add(scanner);
 
-    // Vitre de visière saphir fumée devant toute la baie
-    const visorGlass = new THREE.Mesh(chamferedBox(spec.bayW - 0.01, spec.bayH - 0.01, 0.018, spec.bayR, 0.006, 2), smokedGlassM);
-    visorGlass.position.set(0, spec.bayY, bayZ + 0.035);
-    head.add(visorGlass);
-  } else if (g.type === "artificier") {
-    // Instrument asymétrique : capteur gauche net + téléobjectif moleté multi-bagues à droite
-    buildLens({ parent: head, x: -0.165, y: spec.bayY, z: bayZ + 0.01, radius: 0.068, barrelDepth: 0.042 });
-
-    monocleBarrel = new THREE.Group();
-    monocleBarrel.position.set(0.155, spec.bayY, bayZ + 0.005);
-    head.add(monocleBarrel);
-
-    let z = 0;
-    for (const [r, len, knurl] of [[0.105, 0.045, true], [0.092, 0.042, false], [0.08, 0.038, true]] as const) {
-      const ring = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.03, len, 40), knurl ? knurledM : satinTitaniumM);
-      ring.rotation.x = Math.PI / 2;
-      ring.position.z = z + len / 2;
-      monocleBarrel.add(ring);
-      const lip = new THREE.Mesh(new THREE.TorusGeometry(r, 0.007, 10, 40), brushedMetalM);
-      lip.position.z = z + len;
-      monocleBarrel.add(lip);
-      z += len;
+    const visorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.59, 0.11, 0.012), glassMat);
+    visorGlass.position.set(0, 0.14, 0.568);
+    body.add(visorGlass);
+  } else if (genome.type === "logisticien") {
+    // Sicarian / Data-Tether dual horizontal ice-cyan tactical visor slits proud of the helmet face
+    const visorPlate = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.17, 0.14), darkIronMat);
+    visorPlate.position.set(0, 0.14, 0.47);
+    body.add(visorPlate);
+    for (const side of [-1, 1]) {
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.10, 0.055), trimMat);
+      frame.position.set(side * 0.16, 0.14, 0.525);
+      body.add(frame);
+      const slit = new THREE.Mesh(new THREE.BoxGeometry(0.195, 0.058, 0.06), opticGlowMat);
+      slit.position.set(side * 0.16, 0.14, 0.532);
+      body.add(slit);
+      const core = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.026, 0.064), opticCoreMat);
+      core.position.set(side * 0.16, 0.14, 0.536);
+      body.add(core);
+      const h = new THREE.Sprite(haloMat);
+      h.scale.set(0.42, 0.26, 1);
+      h.position.set(side * 0.16, 0.14, 0.575);
+      body.add(h);
     }
-    buildLens({ parent: monocleBarrel, x: 0, y: 0, z: z - 0.022, radius: 0.068, barrelDepth: 0.032, glowScale: 0.28 });
-  } else if (g.type === "oracle") {
-    // Tri-optique géométrique + double astrolabe horloger en lévitation au-dessus du crâne
-    buildLens({ parent: head, x: 0, y: spec.bayY + 0.075, z: bayZ + 0.012, radius: 0.068, barrelDepth: 0.045, knurled: true });
-    buildLens({ parent: head, x: -0.125, y: spec.bayY - 0.065, z: bayZ + 0.012, radius: 0.044, barrelDepth: 0.036, glowScale: 0.16 });
-    buildLens({ parent: head, x: 0.125, y: spec.bayY - 0.065, z: bayZ + 0.012, radius: 0.044, barrelDepth: 0.036, glowScale: 0.16 });
 
-    const astrolabe = new THREE.Group();
-    astrolabe.position.set(0, 0.72, -0.02);
-    root.add(astrolabe);
-    const outerRing = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.011, 14, 72), brushedMetalM);
-    outerRing.rotation.x = Math.PI / 2 - 0.28;
-    astrolabe.add(outerRing);
-    const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.007, 12, 64), makeLitMat(1.4));
-    innerRing.rotation.x = Math.PI / 2 + 0.22;
-    astrolabe.add(innerRing);
-    ticks.push((t, dt, w) => {
-      astrolabe.position.y = 0.72 + Math.sin(t * 1.2) * 0.02;
-      outerRing.rotation.z += dt * (0.28 + w * 1.6);
-      innerRing.rotation.z -= dt * (0.45 + w * 2.4);
-    });
-  } else if (g.type === "archiviste") {
-    // Optique stéréo + tourelle rotative de 3 micro-lentilles sur la tempe gauche
-    buildLens({ parent: head, x: -0.165, y: spec.bayY, z: bayZ + 0.012, radius: 0.076, barrelDepth: 0.046, knurled: true });
-    buildLens({ parent: head, x: 0.165, y: spec.bayY, z: bayZ + 0.012, radius: 0.076, barrelDepth: 0.046, knurled: true });
+    // Tall Enhanced Data-Tether comms mast on the right side
+    radarMast = new THREE.Group();
+    radarMast.position.set(0.56, 0.34, -0.04);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.024, 0.72, 10), trimMat);
+    pole.position.y = 0.28;
+    radarMast.add(pole);
+    const coil = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.12, 16), knurlMat);
+    coil.position.y = 0.06;
+    radarMast.add(coil);
+    const crossA = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.018, 0.018), trimMat);
+    crossA.position.y = 0.56;
+    radarMast.add(crossA);
+    const crossB = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.018, 0.018), trimMat);
+    crossB.position.y = 0.46;
+    radarMast.add(crossB);
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.036, 12, 10), opticGlowMat);
+    tip.position.y = 0.66;
+    radarMast.add(tip);
+    body.add(radarMast);
+  } else if (genome.type === "artificier") {
+    // Enginseer dramatic asymmetric multi-stage telescopic forge-amber optic (right) + stacked dual micro-optics (left) + servo-probe
+    const bigOptic = buildBionicOptic(0.135, 0.24, knurlMat, darkIronMat, opticGlowMat, opticCoreMat, glassMat, haloMat);
+    bigOptic.position.set(0.165, 0.15, 0.36);
+    body.add(bigOptic);
 
-    // Pont optique gravé entre les deux lentilles
-    const bridge = new THREE.Mesh(chamferedBox(0.12, 0.042, 0.03, 0.012, 0.006, 2), brushedMetalM);
-    bridge.position.set(0, spec.bayY, bayZ + 0.026);
-    head.add(bridge);
+    const upperLeft = buildBionicOptic(0.075, 0.16, trimMat, darkIronMat, opticGlowMat, opticCoreMat, glassMat, haloMat);
+    upperLeft.position.set(-0.165, 0.20, 0.36);
+    body.add(upperLeft);
 
-    // Tourelle d'analyse latérale (barillet de 3 objectifs rotatif)
-    turret = new THREE.Group();
-    turret.position.set(-0.37, spec.bayY + 0.01, bayZ + 0.025);
-    turret.rotation.y = -0.35;
-    head.add(turret);
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.092, 0.03, 32), darkFrameM);
-    hub.rotation.x = Math.PI / 2;
-    turret.add(hub);
+    const lowerLeft = buildBionicOptic(0.055, 0.14, knurlMat, darkIronMat, opticGlowMat, opticCoreMat, glassMat, haloMat);
+    lowerLeft.position.set(-0.195, 0.05, 0.36);
+    body.add(lowerLeft);
+
+    // Articulated brass mini-mechadendrite optical servo-probe arching over the left shoulder
+    servoProbe = new THREE.Group();
+    servoProbe.position.set(-0.52, -0.32, -0.18);
+    const armCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(-0.24, 0.32, -0.02),
+      new THREE.Vector3(-0.18, 0.66, 0.14),
+      new THREE.Vector3(-0.04, 0.78, 0.34),
+    ]);
+    servoProbe.add(new THREE.Mesh(new THREE.TubeGeometry(armCurve, 28, 0.032, 10, false), hoseMat));
+    const probeHead = buildBionicOptic(0.068, 0.12, trimMat, darkIronMat, opticGlowMat, opticCoreMat, glassMat, haloMat);
+    probeHead.position.set(-0.04, 0.78, 0.34);
+    probeHead.rotation.set(0.12, 0.22, 0);
+    servoProbe.add(probeHead);
+    body.add(servoProbe);
+  } else if (genome.type === "oracle") {
+    // Tech-Priest Dominus Seer — tri-ocular arcane emerald-cyan lenses + floating counter-rotating brass astrolabe rings
+    const topEye = buildBionicOptic(0.108, 0.17, knurlMat, darkIronMat, opticGlowMat, opticCoreMat, glassMat, haloMat);
+    topEye.position.set(0, 0.24, 0.37);
+    body.add(topEye);
+    for (const side of [-1, 1]) {
+      const subEye = buildBionicOptic(0.072, 0.15, trimMat, darkIronMat, opticGlowMat, opticCoreMat, glassMat, haloMat);
+      subEye.position.set(side * 0.165, 0.08, 0.36);
+      body.add(subEye);
+    }
+
+    haloRings = new THREE.Group();
+    haloRings.position.set(0, 0.99, -0.04);
+    const outer = new THREE.Mesh(new THREE.TorusGeometry(0.30, 0.018, 12, 48), trimMat);
+    outer.rotation.x = Math.PI / 2 - 0.18;
+    haloRings.add(outer);
+    const inner = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.012, 10, 36), opticGlowMat);
+    inner.rotation.x = Math.PI / 2 + 0.24;
+    haloRings.add(inner);
+    body.add(haloRings);
+  } else if (genome.type === "archiviste") {
+    // Ranger Marksman / Lexmechanic — long stepped brass sniper scope + left bionic lens + temple loupe turret
+    const scope = buildBionicOptic(0.11, 0.30, knurlMat, darkIronMat, opticGlowMat, opticCoreMat, glassMat, haloMat);
+    scope.position.set(0.16, 0.16, 0.35);
+    body.add(scope);
+
+    const leftOptic = buildBionicOptic(0.095, 0.16, trimMat, darkIronMat, opticGlowMat, opticCoreMat, glassMat, haloMat);
+    leftOptic.position.set(-0.16, 0.16, 0.36);
+    body.add(leftOptic);
+
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.036, 0.05), trimMat);
+    bar.position.set(0, 0.16, 0.42);
+    body.add(bar);
+
+    const turret = new THREE.Group();
+    turret.position.set(-0.42, 0.12, 0.34);
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.032, 20), trimMat);
+    disc.rotation.x = Math.PI / 2;
+    turret.add(disc);
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2;
-      buildLens({ parent: turret, x: Math.cos(a) * 0.046, y: Math.sin(a) * 0.046, z: 0.012, radius: 0.026, barrelDepth: 0.028, glowScale: 0.1 });
+      const mini = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.05, 12), darkIronMat);
+      mini.rotation.x = Math.PI / 2;
+      mini.position.set(Math.cos(a) * 0.052, Math.sin(a) * 0.052, 0.018);
+      turret.add(mini);
+      const gl = new THREE.Mesh(new THREE.CircleGeometry(0.02, 12), opticGlowMat);
+      gl.position.set(Math.cos(a) * 0.052, Math.sin(a) * 0.052, 0.044);
+      turret.add(gl);
     }
-    ticks.push((_t, dt, w) => { if (turret) turret.rotation.z += dt * (0.12 + w * 1.8); });
-  } else if (g.type === "logisticien") {
-    // Capteurs barres horizontaux + mât gyroscopique horloger latéral
-    const leftBar = new THREE.Mesh(chamferedBox(0.2, 0.056, 0.022, 0.02, 0.006, 2), makeLitMat(1.7));
-    leftBar.position.set(-0.155, spec.bayY, bayZ + 0.02);
-    head.add(leftBar);
-    const rightBar = new THREE.Mesh(chamferedBox(0.2, 0.056, 0.022, 0.02, 0.006, 2), makeLitMat(1.7));
-    rightBar.position.set(0.155, spec.bayY, bayZ + 0.02);
-    head.add(rightBar);
-    makeGlowSprite(head, 0.26).position.set(-0.155, spec.bayY, bayZ + 0.045);
-    makeGlowSprite(head, 0.26).position.set(0.155, spec.bayY, bayZ + 0.045);
-    const visorGlass = new THREE.Mesh(chamferedBox(spec.bayW - 0.01, spec.bayH - 0.01, 0.016, spec.bayR, 0.005, 2), smokedGlassM);
-    visorGlass.position.set(0, spec.bayY, bayZ + 0.036);
-    head.add(visorGlass);
-
-    // Mât gyroscope usiné à droite
-    const mast = new THREE.Group();
-    mast.position.set(spec.earX + 0.05, 0.14, -0.02);
-    head.add(mast);
-    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.016, 0.36, 16), satinTitaniumM);
-    rod.position.y = 0.18;
-    mast.add(rod);
-    const gyro = new THREE.Group();
-    gyro.position.y = 0.4;
-    mast.add(gyro);
-    const r0 = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.009, 12, 42), brushedMetalM);
-    r0.rotation.x = 0.35;
-    gyro.add(r0);
-    const r1 = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.008, 12, 36), satinTitaniumM);
-    r1.rotation.x = 1.15;
-    gyro.add(r1);
-    const gyroCore = new THREE.Mesh(new THREE.SphereGeometry(0.022, 16, 12), makeLitMat(1.8));
-    gyro.add(gyroCore);
-    ticks.push((_t, dt, w) => { r0.rotation.y += dt * (0.7 + w * 3.8); r1.rotation.z += dt * (1.0 + w * 4.5); });
-  } else if (g.type === "intendant") {
-    // Leica rangefinder asymétrique élégant : optique principale + viseur secondaire
-    buildLens({ parent: head, x: -0.135, y: spec.bayY, z: bayZ + 0.014, radius: 0.082, barrelDepth: 0.052, knurled: true });
-    buildLens({ parent: head, x: 0.15, y: spec.bayY + 0.008, z: bayZ + 0.012, radius: 0.056, barrelDepth: 0.038, glowScale: 0.2 });
+    body.add(turret);
+    animatedGears.push({ mesh: turret, dir: 1, speed: 0.35 });
   } else {
-    // Novice : paire symétrique épurée façon Dieter Rams
-    buildLens({ parent: head, x: -0.155, y: spec.bayY, z: bayZ + 0.012, radius: 0.072, barrelDepth: 0.044, knurled: true });
-    buildLens({ parent: head, x: 0.155, y: spec.bayY, z: bayZ + 0.012, radius: 0.072, barrelDepth: 0.044, knurled: true });
+    // Intendant (Skitarii Marshal) & Novice (Skitarii Ranger) — iconic electric-cyan twin bionic Ranger goggles
+    const r = genome.type === "intendant" ? 0.112 : 0.104;
+    const d = genome.type === "intendant" ? 0.19 : 0.16;
+    for (const side of [-1, 1]) {
+      const eye = buildBionicOptic(r, d, side > 0 ? knurlMat : trimMat, darkIronMat, opticGlowMat, opticCoreMat, glassMat, haloMat);
+      eye.position.set(side * 0.168, 0.16, 0.36);
+      body.add(eye);
+    }
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.032, 0.04), trimMat);
+    bridge.position.set(0, 0.16, 0.42);
+    body.add(bridge);
   }
 
-  // ---------- 4. Couronnes latérales (engrenage Cogitator encastré type couronne de montre) ----------
-  const ears = [-1, 1].map((side) => {
-    const housing = new THREE.Group();
-    housing.position.set(side * spec.earX, 0.04, -0.02);
-    housing.rotation.y = (side * Math.PI) / 2;
-    head.add(housing);
-
-    const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.165, 0.05, 36), darkFrameM);
-    flange.rotation.x = Math.PI / 2;
-    housing.add(flange);
-
-    const gear = new THREE.Mesh(gearGeometry(g.teeth, 0.098, 0.128, 0.044, 0.042), brushedMetalM);
-    gear.position.z = 0.022;
-    housing.add(gear);
-
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.048, 0.055, 24), knurledM);
-    cap.rotation.x = Math.PI / 2;
-    cap.position.z = 0.026;
-    housing.add(cap);
-
-    const jewel = new THREE.Mesh(new THREE.CircleGeometry(0.018, 20), makeLitMat(1.4));
-    jewel.position.z = 0.055;
-    housing.add(jewel);
-    return gear;
-  });
-
-  // ---------- 5. Crête supérieure usinée + barre de LEDs compétences (style OP-1) ----------
-  const crestBaseY = spec.h * 0.51;
-  const crestBar = new THREE.Mesh(chamferedBox(0.088, 0.06, spec.d * 0.62, 0.026, 0.012, 2), darkFrameM);
-  crestBar.position.set(0, crestBaseY, -0.02);
-  head.add(crestBar);
-
-  const crestTrim = new THREE.Mesh(chamferedBox(0.096, 0.02, spec.d * 0.64, 0.026, 0.005, 2), brushedMetalM);
-  crestTrim.position.set(0, crestBaseY - 0.015, -0.02);
-  head.add(crestTrim);
-
-  const leds: Array<{ material: THREE.MeshStandardMaterial; halo: THREE.Sprite; i: number }> = [];
-  for (let i = 0; i < g.leds; i++) {
-    const tPos = g.leds === 1 ? 0.5 : i / (g.leds - 1);
-    const z = 0.16 - tPos * 0.36;
-    const material = new THREE.MeshStandardMaterial({
-      color: optic.clone().multiplyScalar(0.3),
-      emissive: optic.clone(),
-      emissiveIntensity: 1.2,
-      roughness: 0.25,
-    });
-    const led = new THREE.Mesh(chamferedBox(0.044, 0.018, 0.028, 0.006, 0.003, 1), material);
-    led.position.set(0, crestBaseY + 0.032, z);
-    head.add(led);
-    const halo = makeGlowSprite(head, 0.1);
-    halo.position.set(0, crestBaseY + 0.042, z);
-    leds.push({ material, halo, i });
+  // ── 6. Dorsal Opus Machina Brass Cog-Halo (Intendant Marshal & Oracle Dominus) ──
+  if (spec.haloCog) {
+    const haloCog = new THREE.Mesh(gearGeometry(12, 0.66, 0.78, 0.54, 0.045), trimMat);
+    haloCog.position.set(0, 0.22, -0.52);
+    body.add(haloCog);
+    animatedGears.push({ mesh: haloCog, dir: 1, speed: 0.16 });
   }
 
-  // ---------- 6. Antennes coaxiales de sous-agents ----------
-  const tips: Array<{ material: THREE.MeshStandardMaterial; halo: THREE.Sprite; k: number }> = [];
-  for (let k = 0; k < g.antennas; k++) {
-    const x = (k - (g.antennas - 1) / 2) * 0.17;
-    const antenna = new THREE.Group();
-    antenna.position.set(x, spec.h * 0.44, -spec.d * 0.36);
-    antenna.rotation.set(-0.42, 0, -x * 0.9);
-    head.add(antenna);
-
-    const socketCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.032, 0.036, 20), knurledM);
-    antenna.add(socketCollar);
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.011, 0.32, 12), satinTitaniumM);
-    mast.position.y = 0.16;
-    antenna.add(mast);
-    const material = new THREE.MeshStandardMaterial({
-      color: optic.clone().multiplyScalar(0.35),
-      emissive: optic.clone(),
-      emissiveIntensity: 1.6,
-      roughness: 0.2,
-    });
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.016, 14, 10), material);
-    tip.position.y = 0.325;
-    antenna.add(tip);
-    const halo = makeGlowSprite(antenna, 0.12);
-    halo.position.y = 0.325;
-    tips.push({ material, halo, k });
+  // ── 7. Temple Brass Cogwheels (rotating horological ear-cogs on helmets & Enginseer) ──
+  if (spec.headgear === "vanguard-helm" || spec.headgear === "sicarian-helm" || spec.headgear === "enginseer-hood") {
+    const earGeo = gearGeometry(genome.teeth, 0.125, 0.165, 0.055, 0.055);
+    for (const side of [-1, 1]) {
+      const ear = new THREE.Mesh(earGeo, trimMat);
+      ear.rotation.y = Math.PI / 2;
+      ear.position.set(side * 0.57, 0.12, 0.02);
+      body.add(ear);
+      animatedGears.push({ mesh: ear, dir: side, speed: 0.35 });
+    }
   }
 
-  // ---------- 7. Cou tourné & socle mécanique (finition buste de studio) ----------
-  const neck = new THREE.Mesh(neckColumnGeometry(), darkFrameM);
-  neck.position.set(0, -0.42, -0.02);
-  root.add(neck);
-
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.026, 14, 48), brushedMetalM);
-  collar.position.set(0, -0.5, -0.02);
-  collar.rotation.x = Math.PI / 2;
-  root.add(collar);
-
-  const knurlCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.195, 0.055, 36), knurledM);
-  knurlCollar.position.set(0, -0.57, -0.02);
-  root.add(knurlCollar);
-
-  for (const side of [-1, 1]) {
-    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.28, 14), satinTitaniumM);
-    strut.position.set(side * 0.2, -0.57, -0.1);
-    strut.rotation.z = side * 0.34;
-    root.add(strut);
+  // ── 8. Crimson Wax Purity Seals pinned cleanly to the shoulder mantle / hood fold ──
+  if (spec.puritySeals >= 1) {
+    const seal1 = buildPuritySeal(waxMat, parchmentMat, trimMat);
+    seal1.position.set(-0.56, -0.54, 0.32);
+    seal1.rotation.set(-0.18, -0.35, -0.10);
+    body.add(seal1);
+  }
+  if (spec.puritySeals >= 2) {
+    const seal2 = buildPuritySeal(waxMat, parchmentMat, trimMat);
+    seal2.position.set(0.54, -0.56, 0.30);
+    seal2.rotation.set(-0.18, 0.32, 0.10);
+    seal2.scale.setScalar(0.88);
+    body.add(seal2);
   }
 
-  // Subtile lueur locale projetée par les optiques sur le chanfrein de la baie
-  const faceLight = new THREE.PointLight(optic.clone(), 0.25, 1.0, 1.5);
-  faceLight.position.set(0, spec.bayY, frontZ + 0.22);
-  head.add(faceLight);
-
-  // ---------- Animation ----------
-  const tint = new THREE.Color();
-  const sharedTextures = new Set<THREE.Texture>(Object.values(maps));
-
-  function update(t: number, dt: number, s: AvatarState) {
-    const w = s.work;
-    const e = s.err;
-    tint.copy(optic).lerp(RED, e);
-    const flicker = e > 0.5 && Math.random() < 0.12 ? 0.25 : 1;
-    const pulse = (0.88 + 0.12 * Math.sin(t * 1.5) + w * (0.35 + 0.15 * Math.sin(t * 10))) * flicker;
-    const level = Math.max(0.35, Math.min(1.5, pulse));
-
-    for (const m of lit) {
-      m.emissive.copy(tint);
-      m.emissiveIntensity = 1.45 * level;
+  // ── 9. Skill Cogitator Rune Lamps (compact riveted brass gorget telemetry strip) ──
+  const ledCount = Math.min(6, genome.leds);
+  if (ledCount > 0) {
+    const stripW = ledCount * 0.068 + 0.055;
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(stripW, 0.042, 0.032), darkIronMat);
+    strip.position.set(0, -0.49, 0.44);
+    strip.rotation.x = -0.22;
+    body.add(strip);
+    for (let i = 0; i < ledCount; i++) {
+      const mat = new THREE.MeshStandardMaterial({
+        color: colors.base,
+        emissive: colors.base,
+        emissiveIntensity: 1.25,
+        roughness: 0.2,
+        toneMapped: false,
+      });
+      leds.push(mat);
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.02, 0.018), mat);
+      lamp.position.set((i - (ledCount - 1) / 2) * 0.064, -0.49, 0.456);
+      lamp.rotation.x = -0.22;
+      body.add(lamp);
     }
-    for (const { sprite, base } of glows) {
-      sprite.material.color.copy(tint);
-      sprite.material.opacity = Math.min(0.62, (0.24 + 0.22 * pulse) * flicker);
-      sprite.scale.setScalar(base * (0.85 + 0.2 * pulse));
-    }
-    faceLight.color.copy(tint);
-    faceLight.intensity = (0.2 + w * 0.55) * flicker;
-
-    for (const { material, halo, i } of leds) {
-      const chase = w > 0.05 ? Math.max(0, Math.sin(t * 7 - i * 0.9)) : 0;
-      const b = 0.4 + 0.15 * Math.sin(t * 1.2 + i) + w * chase * 1.1;
-      material.emissive.copy(tint);
-      material.emissiveIntensity = b * 1.3;
-      halo.material.color.copy(tint);
-      halo.material.opacity = Math.min(0.55, b * 0.45);
-    }
-    for (const { material, halo, k } of tips) {
-      const on = w > 0.05 ? (Math.sin(t * 6 + k * 2) > 0 ? 1.2 : 0.35) : 0.55 + 0.25 * Math.sin(t * 1.4 + k);
-      material.emissive.copy(tint);
-      material.emissiveIntensity = on * 1.4;
-      halo.material.color.copy(tint);
-      halo.material.opacity = Math.min(0.55, on * 0.45);
-    }
-
-    ears.forEach((gear, i) => { gear.rotation.z += dt * (0.18 + w * 2.8) * (i ? 1 : -1); });
-
-    if (scannerBar && scannerHalo) {
-      const x = 0.25 * Math.sin(t * (0.85 + w * 2.8));
-      scannerBar.position.x = x;
-      scannerHalo.position.x = x;
-    }
-    if (monocleBarrel) {
-      monocleBarrel.scale.z = 1 + w * 0.28 * (0.5 + 0.5 * Math.sin(t * 2.2));
-    }
-
-    const twitch = e > 0.5 && Math.random() < 0.05 ? (Math.random() - 0.5) * 0.1 : 0;
-    head.rotation.x = 0.025 * Math.sin(t * 0.7) + w * 0.018 * Math.sin(t * 4.1) + twitch;
-    head.rotation.z = 0.02 * Math.sin(t * 0.5) + twitch * 0.5;
-    for (const tick of ticks) tick(t, dt, w);
   }
 
-  function dispose() {
-    const disposedMats = new Set<THREE.Material>();
-    const disposedGeos = new Set<THREE.BufferGeometry>();
-    root.traverse((object) => {
-      const mesh = object as THREE.Mesh;
-      if (mesh.geometry && !disposedGeos.has(mesh.geometry)) {
-        disposedGeos.add(mesh.geometry);
-        mesh.geometry.dispose();
-      }
-      const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
-      if (material) {
-        for (const m of Array.isArray(material) ? material : [material]) {
-          if (disposedMats.has(m)) continue;
-          disposedMats.add(m);
-          // Ne jamais libérer les textures procédurales partagées du cache global.
-          const std = m as THREE.MeshStandardMaterial;
-          if (std.map && !sharedTextures.has(std.map)) std.map.dispose();
-          m.dispose();
+  // ── 10. Subagent Servo-Tether Aerials rising behind the shoulder/cowl ──
+  const antennaCount = Math.min(3, genome.antennas);
+  for (let i = 0; i < antennaCount; i++) {
+    const side = i % 2 === 0 ? 1 : -1;
+    const height = 0.62 + i * 0.14;
+    const xBase = side * (0.48 + Math.floor(i / 2) * 0.12);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.018, height, 8), trimMat);
+    mast.position.set(xBase, 0.34 + height * 0.32, -0.34 - i * 0.06);
+    mast.rotation.z = side * -0.08;
+    body.add(mast);
+    const emitter = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8), opticGlowMat);
+    emitter.position.set(xBase + side * 0.04, 0.34 + height * 0.82, -0.34 - i * 0.06);
+    body.add(emitter);
+  }
+
+  body.position.y = 0.04;
+
+  const tmpBase = new THREE.Color();
+  const tmpRing = new THREE.Color();
+
+  return {
+    root,
+    update(t, dt, state) {
+      const work = THREE.MathUtils.clamp(state.work, 0, 1);
+      const err = THREE.MathUtils.clamp(state.err, 0, 1);
+
+      body.position.y = 0.04 + Math.sin(t * 1.35) * 0.014;
+      body.rotation.z = Math.sin(t * 0.72) * 0.016;
+
+      const gearBoost = 1 + work * 4.0;
+      for (const g of animatedGears) {
+        if (g.mesh.rotation.y === Math.PI / 2) {
+          g.mesh.rotation.x += dt * g.speed * g.dir * gearBoost;
+        } else {
+          g.mesh.rotation.z += dt * g.speed * g.dir * gearBoost;
         }
       }
-    });
-  }
 
-  return { root, update, dispose };
+      if (scanner) {
+        const sweepFreq = 1.6 + work * 3.0;
+        scanner.position.x = Math.sin(t * sweepFreq) * 0.17;
+      }
+
+      if (haloRings) {
+        haloRings.rotation.y = t * (0.45 + work * 1.4);
+        haloRings.position.y = 0.99 + Math.sin(t * 2.0) * 0.025;
+      }
+
+      if (servoProbe) {
+        servoProbe.rotation.z = Math.sin(t * (1.2 + work * 2.5)) * 0.06;
+        servoProbe.rotation.x = Math.cos(t * (0.9 + work * 2.0)) * 0.05;
+      }
+
+      if (radarMast) {
+        radarMast.rotation.y = t * (0.8 + work * 2.8);
+      }
+
+      const pulse = 1 + Math.sin(t * (2.6 + work * 5.0)) * (0.12 + work * 0.18);
+      const errFlicker = err > 0.01 ? 0.75 + 0.25 * Math.sin(t * 22) : 1;
+      tmpBase.copy(colors.base).lerp(errColor, err);
+      tmpRing.copy(colors.ring).lerp(errRing, err);
+      opticGlowMat.color.copy(tmpBase);
+      opticGlowMat.emissive.copy(tmpBase);
+      opticGlowMat.emissiveIntensity = (1.35 + work * 0.65) * pulse * errFlicker;
+      opticCoreMat.color.copy(tmpRing);
+      haloMat.color.copy(tmpBase);
+      haloMat.opacity = (0.58 + work * 0.24) * errFlicker;
+
+      leds.forEach((led, i) => {
+        const wave = 0.5 + 0.5 * Math.sin(t * (2.2 + work * 6.5) - i * 0.9);
+        led.color.copy(tmpBase);
+        led.emissive.copy(tmpBase);
+        led.emissiveIntensity = (0.65 + wave * (1.0 + work * 1.2)) * errFlicker;
+      });
+    },
+    dispose() {
+      root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry.dispose();
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (!m) continue;
+            for (const v of Object.values(m)) {
+              if (v instanceof THREE.Texture && !sharedTextures.has(v)) v.dispose();
+            }
+            m.dispose();
+          }
+        } else if (obj instanceof THREE.Sprite) {
+          if (obj.material.map && !sharedTextures.has(obj.material.map)) obj.material.map.dispose();
+          obj.material.dispose();
+        }
+      });
+    },
+  };
 }

@@ -136,14 +136,14 @@ void main() {
 }
 `;
 
-/** Cog outline: precision machined involute-style teeth with crisp bevels. */
+/** Cog outline: sharp square-notched Opus Machina teeth with crisp machined bevels. */
 function gearGeometry(teeth: number, rootRadius: number, tipRadius: number, holeRadius: number, depth: number) {
   const segments = teeth * 20;
   const points: THREE.Vector2[] = [];
   for (let i = 0; i < segments; i++) {
     const angle = (i / segments) * Math.PI * 2;
     const wave = Math.cos(teeth * angle);
-    const radius = THREE.MathUtils.lerp(rootRadius, tipRadius, THREE.MathUtils.smoothstep(wave, -0.18, 0.58));
+    const radius = THREE.MathUtils.lerp(rootRadius, tipRadius, THREE.MathUtils.smoothstep(wave, -0.08, 0.34));
     points.push(new THREE.Vector2(Math.cos(angle) * radius, Math.sin(angle) * radius));
   }
   const shape = new THREE.Shape(points);
@@ -153,8 +153,8 @@ function gearGeometry(teeth: number, rootRadius: number, tipRadius: number, hole
   const geometry = new THREE.ExtrudeGeometry(shape, {
     depth,
     bevelEnabled: true,
-    bevelThickness: 0.075,
-    bevelSize: 0.065,
+    bevelThickness: 0.072,
+    bevelSize: 0.058,
     bevelSegments: 4,
     curveSegments: 28,
   });
@@ -170,7 +170,7 @@ function Cog({ reduced }: { reduced: boolean }) {
   const pointer = useRef({ x: 0, y: 0 });
   const maps = useMemo(getProceduralMaps, []);
   const uniforms = useMemo(() => ({ uTime: { value: 0 } }), []);
-  const gear = useMemo(() => gearGeometry(6, 0.84, 1.08, 0.58, 0.28), []);
+  const gear = useMemo(() => gearGeometry(8, 0.82, 1.10, 0.56, 0.28), []);
   useEffect(() => () => gear.dispose(), [gear]);
 
   useEffect(() => {
@@ -196,27 +196,27 @@ function Cog({ reduced }: { reduced: boolean }) {
 
   return (
     <group ref={group}>
-      {/* Outer machined champagne-gold cog with linear brushed finish */}
+      {/* Outer machined antique-brass Opus Machina cog */}
       <mesh geometry={gear}>
         <meshStandardMaterial
-          color="#dfb06a"
-          metalness={0.96}
-          roughness={0.25}
+          color="#d7a658"
+          metalness={0.95}
+          roughness={0.27}
           bumpMap={maps.brushedBump}
-          bumpScale={0.008}
+          bumpScale={0.009}
           roughnessMap={maps.brushedRough}
         />
       </mesh>
-      {/* Inner bead-blasted dark titanium chassis */}
-      <mesh geometry={gear} position={[0, 0, 0.032]} scale={[0.85, 0.85, 1.08]}>
+      {/* Inner forged gunmetal flange */}
+      <mesh geometry={gear} position={[0, 0, 0.032]} scale={[0.84, 0.84, 1.08]}>
         <meshPhysicalMaterial
-          color="#23283c"
-          metalness={0.42}
-          roughness={0.46}
-          clearcoat={0.2}
-          clearcoatRoughness={0.4}
-          bumpMap={maps.ceramicBump}
-          bumpScale={0.004}
+          color="#242936"
+          metalness={0.62}
+          roughness={0.44}
+          clearcoat={0.18}
+          clearcoatRoughness={0.42}
+          bumpMap={maps.weatheredBump}
+          bumpScale={0.008}
         />
       </mesh>
       {/* Knurled horological bezel ring */}

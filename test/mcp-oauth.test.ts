@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test, before, after } from "node:test";
 import { createHash, randomBytes } from "node:crypto";
+import { request, type IncomingHttpHeaders, type IncomingMessage } from "node:http";
 import { fixture, httpCall, origin } from "./native-auth-fixture.js";
 import { listOAuthGrants, revokeOAuthGrant } from "../src/mcp-oauth.js";
 
@@ -35,12 +36,26 @@ async function register(extra: Record<string, unknown> = {}) {
 function authorizeUrl(clientId: string, challenge: string, scope = "full") {
   return `/oauth/authorize?${new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: redirect, code_challenge: challenge, code_challenge_method: "S256", state: "xyz", scope, resource: `${origin}/mcp` })}`;
 }
-async function approve(clientId: string, challenge: string, scope: "read" | "full") {
+async function consent(clientId: string, challenge: string) {
   const page = await httpCall(f.port, authorizeUrl(clientId, challenge), "GET", undefined, { cookie, "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" });
   assert.equal(page.status, 200, page.text);
   const requestId = /name="request_id" value="([^"]+)"/.exec(page.text)?.[1];
   assert.ok(requestId, "consent page carries a request id");
-  const decision = await post("/oauth/authorize", form({ request_id: requestId!, decision: "approve", scope }), { cookie, origin });
+  return { page, requestId };
+}
+/** httpCall ajoute toujours `origin` quand il y a un corps : requête brute pour l'omettre vraiment. */
+function postWithoutOrigin(path: string, body: string) {
+  return new Promise<{ status: number; text: string; headers: IncomingHttpHeaders }>((done, reject) => {
+    const req = request({ hostname: "127.0.0.1", port: f.port, path, method: "POST", headers: { host: new URL(origin).host, cookie, "content-type": "application/x-www-form-urlencoded", "content-length": String(Buffer.byteLength(body)) } }, (res) => {
+      let text = ""; res.setEncoding("utf8"); res.on("data", (chunk) => { text += chunk; }); res.on("error", reject);
+      res.on("end", () => done({ status: res.statusCode!, text, headers: res.headers }));
+    });
+    req.on("error", reject); req.end(body);
+  });
+}
+async function approve(clientId: string, challenge: string, scope: "read" | "full") {
+  const { requestId } = await consent(clientId, challenge);
+  const decision = await post("/oauth/authorize", form({ request_id: requestId, decision: "approve", scope }), { cookie, origin });
   assert.equal(decision.status, 302, decision.text);
   const location = new URL(String(decision.headers.location));
   assert.equal(location.origin + location.pathname, redirect);
@@ -161,4 +176,62 @@ test("révocation CLI d'un client OAuth : accès coupé", async () => {
   assert.equal((await mcpInit(String(t.data.access_token))).status, 200);
   assert.equal(revokeOAuthGrant(f.home, "Revoke Me"), true);
   assert.equal((await mcpInit(String(t.data.access_token))).status, 401);
+});
+
+test("page de consentement : referrer-policy same-origin (sinon le navigateur envoie Origin: null)", async () => {
+  const client = await register();
+  const { page } = await consent(client.client_id, pkce().challenge);
+  assert.equal(page.headers["referrer-policy"], "same-origin");
+});
+
+test("formulaire de même origine accepté ; la redirection garde no-referrer", async () => {
+  const client = await register();
+  const { requestId } = await consent(client.client_id, pkce().challenge);
+  const decision = await post("/oauth/authorize", form({ request_id: requestId, decision: "approve", scope: "read" }), { cookie, origin });
+  assert.equal(decision.status, 302, decision.text);
+  assert.ok(new URL(String(decision.headers.location)).searchParams.get("code"));
+  assert.equal(decision.headers["referrer-policy"], "no-referrer");
+});
+
+for (const [label, sent] of [["étrangère", "https://evil.example"], ["null", "null"], ["absente", undefined]] as const) {
+  test(`Origin ${label} : formulaire refusé sans consommer la demande`, async () => {
+    const client = await register();
+    const { verifier, challenge } = pkce();
+    const { requestId } = await consent(client.client_id, challenge);
+    const body = form({ request_id: requestId, decision: "approve", scope: "read" });
+
+    // Origin réellement reçue par le serveur, pour prouver l'absence autant que la valeur.
+    let received: IncomingHttpHeaders | undefined;
+    f.app.once("request", (req: IncomingMessage) => { received = req.headers; });
+    const refused = sent === undefined ? await postWithoutOrigin("/oauth/authorize", body) : await post("/oauth/authorize", body, { cookie, origin: sent });
+    assert.ok(received);
+    assert.equal("origin" in received, sent !== undefined);
+    assert.equal(received.origin, sent);
+
+    assert.equal(refused.status, 403, refused.text);
+    assert.match(refused.text, /Cross-origin form refused\./);
+    assert.equal(refused.headers.location, undefined);
+    assert.equal(refused.headers["referrer-policy"], "no-referrer");
+
+    const accepted = await post("/oauth/authorize", body, { cookie, origin });
+    assert.equal(accepted.status, 302, accepted.text);
+    const code = new URL(String(accepted.headers.location)).searchParams.get("code");
+    assert.ok(code);
+    assert.equal((await exchange(client.client_id, code, verifier)).status, 200);
+  });
+}
+
+test("no-referrer inchangé : connexion, erreur, métadonnées, enregistrement, /api/status", async () => {
+  const registered = await httpCall(f.port, "/oauth/register", "POST", { redirect_uris: [redirect], client_name: "Test Connector" });
+  const { challenge } = pkce();
+  const login = await httpCall(f.port, authorizeUrl(String(registered.data.client_id), challenge));
+  assert.match(login.text, /Sign in to Cogitator/);
+  const error = await httpCall(f.port, authorizeUrl("unknown", challenge), "GET", undefined, { cookie });
+  assert.match(error.text, /Unknown client_id/);
+  const metadata = await httpCall(f.port, "/.well-known/oauth-authorization-server");
+  const status = await httpCall(f.port, "/api/status");
+  for (const [name, response, expected] of [["connexion", login, 200], ["erreur", error, 400], ["métadonnées", metadata, 200], ["enregistrement", registered, 201], ["/api/status", status, 200]] as const) {
+    assert.equal(response.status, expected, name);
+    assert.equal(response.headers["referrer-policy"], "no-referrer", name);
+  }
 });

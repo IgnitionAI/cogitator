@@ -2,6 +2,12 @@
 
 User-facing changes to Cogitator. GitHub development updates and npm releases are separate: an entry marked **Unreleased** is not yet available from npm.
 
+## [0.15.2] - 2026-12-08
+
+### Added
+
+- **Chat-only mode.** A new button in the chat header (and on the agent home) hides the navigation rail, the agent list and the thread list so the conversation fills the window. Press it again, or use Ctrl/⌘ + \, to bring them back. The choice is remembered in this browser. Desktop only: on phones an open thread already fills the screen.
+
 ## [0.15.1] - 2026-12-07
 
 ### Changed

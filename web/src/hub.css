@@ -8,7 +8,13 @@
 }
 .hub-agents { flex: 0 0 256px; background: var(--surface); }
 .hub-threads { flex: 0 0 272px; background: color-mix(in srgb, var(--surface) 55%, var(--bg)); }
-.hub-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.hub-main { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+
+/* Mode « chat seul » (bureau) : navigation, agents et fils masqués, le chat prend toute la fenêtre. */
+.hub-focus-toggle.is-on { background: var(--raised); color: var(--fg); }
+.hub-main > .hub-home-focus { position: absolute; top: 12px; right: 16px; z-index: 1; }
+.hub.is-focus .hub-agents, .hub.is-focus .hub-threads { display: none; }
+.app:has(.hub.is-focus) .sidebar { display: none; }
 .hub-main > .chat { flex: 1; min-height: 0; padding: 10px 16px 14px; }
 
 .hub-col-head { display: flex; align-items: center; gap: 10px; padding: 2px 6px 10px; }
@@ -223,6 +229,10 @@
   .hub-link { margin-top: 4px; }
   .hub.is-chat .hub-agents, .hub.is-chat .hub-threads { display: none; }
   .hub-main { min-height: 50vh; }
+  /* Téléphone : le fil ouvert occupe déjà tout l'écran, le mode chat seul ne s'applique pas. */
+  .hub-focus-toggle { display: none; }
+  .hub.is-focus:not(.is-chat) .hub-agents, .hub.is-focus:not(.is-chat) .hub-threads { display: flex; }
+  .app:has(.hub.is-focus) .sidebar { display: flex; }
   .hub.is-chat .hub-main { flex: 1; min-height: 0; }
   .hub.is-chat .hub-main > .chat { padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 4px max(10px, env(safe-area-inset-left)); }
   .hub-home { padding: 24px 16px max(28px, env(safe-area-inset-bottom)); }

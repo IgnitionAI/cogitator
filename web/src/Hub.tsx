@@ -7,6 +7,7 @@ import { ErrorText, useToast } from "./ui";
 import { ChatView, NewConversationModal } from "./screens/Conversations";
 import { AgentFace, AgentHead3D, useAgentGenome } from "./AgentFace";
 import { isCoarsePointer, useHistoryBack } from "./pwa";
+import { isHubFocusShortcut, readHubFocus, writeHubFocus } from "./hubFocus";
 import type { AgentPreset, Conversation, Workspace } from "./types";
 import "./hub.css";
 
@@ -39,6 +40,18 @@ export default function Hub(props: {
   const [agentId, setAgentId] = useState<string | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
   const [showFreeModal, setShowFreeModal] = useState(false);
+  const [focus, setFocus] = useState(readHubFocus);
+  const toggleFocus = useCallback(() => setFocus((on) => { writeHubFocus(!on); return !on; }), []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!isHubFocusShortcut(event)) return;
+      event.preventDefault();
+      toggleFocus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [toggleFocus]);
 
   const refresh = useCallback(() => {
     Promise.all([api.agents(), api.conversations()])
@@ -114,7 +127,9 @@ export default function Hub(props: {
   useHistoryBack(Boolean(thread), () => { setThreadId(null); refresh(); });
 
   const view = thread ? "chat" : "home";
-  return <div className={`hub is-${view}${agentId ? " has-agent" : ""}`}>
+  const focusLabel = t(focus ? "hub.focusExit" : "hub.focusEnter");
+  const focusToggle = { on: focus, label: focusLabel, toggle: toggleFocus };
+  return <div className={`hub is-${view}${agentId ? " has-agent" : ""}${focus ? " is-focus" : ""}`}>
     <aside className="hub-agents" aria-label={t("hub.agents")}>
       <div className="hub-col-head">
         <h1>{t("hub.agents")}</h1>
@@ -168,10 +183,15 @@ export default function Hub(props: {
           key={thread.id}
           conversation={thread}
           agent={agents.find((a) => a.id === thread.agent_id) ?? null}
+          focus={focusToggle}
           onClose={() => { setThreadId(null); refresh(); }}
           onDeleted={() => { setThreadId(null); refresh(); }}
         />
       ) : (
+        <>
+        <button type="button" className={`icon-btn hub-focus-toggle hub-home-focus${focus ? " is-on" : ""}`} aria-pressed={focus} aria-label={focusLabel} title={`${focusLabel} (${t("hub.focusShortcut")})`} onClick={toggleFocus}>
+          <Icon name={focus ? "minimize" : "maximize"} />
+        </button>
         <HubHome
           agent={selectedAgent}
           working={selectedAgent ? statusOf(selectedAgent.id) === "working" : false}
@@ -183,6 +203,7 @@ export default function Hub(props: {
           onCreated={(conv) => { setConversations((list) => [conv, ...list]); setThreadId(conv.id); refresh(); }}
           onError={(m) => toast(localizeText(m), true)}
         />
+        </>
       )}
     </div>
     {showFreeModal ? <NewConversationModal onClose={() => setShowFreeModal(false)} onCreated={(id) => { setShowFreeModal(false); setAgentId(FREE); setThreadId(id); refresh(); }} /> : null}

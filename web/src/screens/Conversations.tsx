@@ -314,6 +314,8 @@ export function ChatView(props: {
   embedded?: boolean;
   /** Agent du fil : sa tête de machine signe ses messages. */
   agent?: AgentPreset | null;
+  /** Hub : bascule « chat seul » (masque navigation, agents et fils). */
+  focus?: { on: boolean; label: string; toggle: () => void };
 }) {
   const [conversation, setConversation] = useState(props.conversation);
   const configurationRevision = useRef(0);
@@ -586,6 +588,11 @@ export function ChatView(props: {
         {busy || running || sessionStatus === "running" ? (
           <button type="button" className="btn btn-sm btn-danger" onClick={() => api.stopConversation(conversation.id).catch((e: Error) => toast(e.message, true))}>
             <Icon name="stop" /> {t("chat.stop")}
+          </button>
+        ) : null}
+        {props.focus ? (
+          <button type="button" className={`icon-btn hub-focus-toggle${props.focus.on ? " is-on" : ""}`} aria-pressed={props.focus.on} aria-label={props.focus.label} title={`${props.focus.label} (${t("hub.focusShortcut")})`} onClick={props.focus.toggle}>
+            <Icon name={props.focus.on ? "minimize" : "maximize"} />
           </button>
         ) : null}
         <button

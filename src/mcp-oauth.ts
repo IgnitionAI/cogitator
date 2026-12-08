@@ -453,6 +453,9 @@ export class McpOAuth {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
       "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'${formAction}; frame-ancestors 'none'; base-uri 'none'`,
+      // Page à formulaire : sous `no-referrer` (défaut du serveur), le navigateur envoie `Origin: null` et
+      // authorizeDecision refuse. `same-origin` garde l'URL et ses paramètres OAuth hors de portée des autres sites.
+      ...(formTarget ? { "referrer-policy": "same-origin" } : {}),
     });
     res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cogitator · Authorize</title>
 <style>:root{color-scheme:light dark;--bg:#f7f7f9;--card:#fff;--fg:#16161d;--muted:#6b6b78;--accent:#5e6ad2;--line:#e3e3ea}

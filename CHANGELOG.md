@@ -2,6 +2,12 @@
 
 User-facing changes to Cogitator. GitHub development updates and npm releases are separate: an entry marked **Unreleased** is not yet available from npm.
 
+## [Unreleased]
+
+### Fixed
+
+- **Connecting web apps over MCP:** the **Allow** and **Deny** buttons on the authorization page now work in browsers, instead of failing with “Cross-origin form refused.”
+
 ## [0.15.2] - 2026-12-08
 
 ### Added

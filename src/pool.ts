@@ -214,6 +214,16 @@ export class PiPool {
     return childHasExited(childProcessOf(h.client));
   }
 
+  private withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([
+      promise.finally(() => { if (timer !== undefined) clearTimeout(timer); }),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out (${ms}ms)`)), ms);
+      }),
+    ]);
+  }
+
   private async streaming(h: Handle): Promise<boolean> {
     if (h.dead) return false;
     if (this.processExited(h)) {
@@ -222,7 +232,7 @@ export class PiPool {
     }
     if (h.background > 0) return true; // enfant pi-subagents encore en vie : pas d'éviction (pdeathsig tuerait l'enfant)
     try {
-      const state = await h.client.getState();
+      const state = await this.withTimeout(h.client.getState(), 2_500, "getState");
       if (h.dead || this.processExited(h)) {
         await this.reapDead(h);
         return false;
@@ -403,16 +413,78 @@ export class PiPool {
     });
   }
 
-  async abort(convId: string): Promise<void> {
-    return this.serial(convId, async () => {
+  /**
+   * Arrête un tour en cours sans jamais rester bloqué derrière un `serial()` figé :
+   * 1) Vide la file d'attente immédiatement.
+   * 2) Sauf `force`, tente `client.abort()` avec délai de grâce (`timeoutMs`, défaut 3 s) et attend la fin du tour.
+   * 3) Si `force`, erreur, timeout ou process toujours actif/figé : tue et évince l'enfant `pi`
+   *    (SIGTERM → SIGKILL), réinitialise l'état et émet `agent_end` + `agent_settled` pour débloquer l'UI.
+   */
+  async abort(convId: string, opts?: { force?: boolean; timeoutMs?: number }): Promise<{ forced: boolean }> {
+    const h = this.handles.get(convId);
+    if (!h || h.dead) {
+      this.status(convId, "idle");
+      this.emit(convId, { type: "agent_end" });
+      this.emit(convId, { type: "agent_settled" });
+      return { forced: Boolean(opts?.force) };
+    }
+    this.clearQueue(h);
+    const timeoutMs = opts?.timeoutMs ?? 3_000;
+    let settled = false;
+
+    if (!opts?.force) {
+      const waitSettled = new Promise<boolean>((resolve) => {
+        if (!h.active && h.background === 0) { resolve(true); return; }
+        const timer = setTimeout(() => { unsub(); resolve(false); }, timeoutMs);
+        const unsub = this.onEvent((id, event) => {
+          if (id !== convId) return;
+          const type = (event as { type?: string } | null)?.type;
+          if (type === "agent_settled" || type === "agent_end") {
+            clearTimeout(timer);
+            unsub();
+            resolve(true);
+          }
+        });
+      });
       try {
-        const h = this.live(convId);
-        this.clearQueue(h);
-        await h.client.abort();
+        await this.withTimeout(h.client.abort(), timeoutMs, "abort");
+        settled = await waitSettled;
+        if (settled && !h.dead && !this.processExited(h)) {
+          const stillStreaming = await this.withTimeout(h.client.getState(), 1_500, "getState")
+            .then((s) => s.isStreaming === true || s.isCompacting === true)
+            .catch(() => true);
+          if (stillStreaming || h.active || h.background > 0) settled = false;
+        }
       } catch {
-        /* process déjà mort : abort est best-effort */
+        settled = false;
       }
-    });
+    }
+
+    if (settled && !h.dead) return { forced: false };
+
+    // Escalade : l'enfant `pi` n'a pas répondu à l'abort ou `force` demandé → kill + éviction immédiate.
+    h.dead = true;
+    h.active = false;
+    h.background = 0;
+    h.unwatchChild?.();
+    h.unwatchChild = undefined;
+    h.cancelPending?.();
+    h.pending = undefined;
+    this.clearQueue(h);
+    if (this.handles.get(convId) === h) this.handles.delete(convId);
+    const child = childProcessOf(h.client);
+    try {
+      await this.withTimeout(h.client.stop(), 1_500, "stop");
+    } catch {
+      /* stop best-effort : on passe au SIGKILL direct si le process survit */
+    }
+    if (child && !childHasExited(child)) {
+      try { child.kill("SIGKILL"); } catch { /* déjà mort */ }
+    }
+    this.status(convId, "idle");
+    this.emit(convId, { type: "agent_end" });
+    this.emit(convId, { type: "agent_settled" });
+    return { forced: true };
   }
 
   async evict(convId: string): Promise<boolean> {

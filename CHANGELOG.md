@@ -2,6 +2,13 @@
 
 User-facing changes to Cogitator. GitHub development updates and npm releases are separate: an entry marked **Unreleased** is not yet available from npm.
 
+## [0.15.4] - 2026-12-09
+
+### Fixed
+
+- **Unstickable Stop & automatic hard-kill escalation (`pool.ts`, `server.ts`, `Conversations.tsx`).** `Stop` (`POST /api/conversations/:id/stop`) no longer deadlocks behind a hung RPC lock, cancels pending durable-queue items for the conversation, and automatically escalates to killing and resetting a wedged `pi` child after 3 seconds (emitting `agent_end` + `agent_settled` and resetting DB status to `idle`).
+- **Force stop & Restart session controls in chat.** Clicking **Stop** a second time while stopping triggers an immediate force kill (`{ force: true }`), and the chat `⋯` menu now includes **Restart session** to cleanly recover any stuck or errored conversation without losing history.
+
 ## [0.15.3] - 2026-12-09
 
 ### Fixed

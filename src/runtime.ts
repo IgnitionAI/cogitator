@@ -41,7 +41,7 @@ export interface ConversationRuntime {
   ensure(conv: ConversationRow): Promise<{ sessionFile?: string }>;
   /** Soumet un texte ; en mode durable exige un requestId et accuse après acceptation. */
   prompt(conv: ConversationRow, text: string, requestId?: string, images?: unknown[]): Promise<PromptAck>;
-  abort(conv: ConversationRow): Promise<void>;
+  abort(conv: ConversationRow, opts?: { force?: boolean }): Promise<void>;
   /** Libère le mécanisme d'exécution (le stockage/historique survit). */
   evict(conv: ConversationRow): Promise<void>;
   isLive(conv: ConversationRow): boolean;
@@ -68,8 +68,8 @@ class ClassicRuntime implements ConversationRuntime {
     return {};
   }
 
-  async abort(conv: ConversationRow): Promise<void> {
-    await this.deps.pool.abort(conv.id);
+  async abort(conv: ConversationRow, opts?: { force?: boolean }): Promise<void> {
+    await this.deps.pool.abort(conv.id, opts);
   }
 
   async evict(conv: ConversationRow): Promise<void> {
@@ -102,9 +102,10 @@ class DurableConversationRuntime implements ConversationRuntime {
     return { accepted: { requestId, ...accepted } };
   }
 
-  async abort(conv: ConversationRow): Promise<void> {
+  async abort(conv: ConversationRow, opts?: { force?: boolean }): Promise<void> {
     const runtime = this.deps.durable.getIfOpen(conv.id);
     if (runtime) await runtime.abort();
+    if (opts?.force) await this.deps.durable.release(conv.id);
   }
 
   async evict(conv: ConversationRow): Promise<void> {

@@ -342,6 +342,7 @@ export function ChatView(props: {
   const retrySession = useCallback(() => { setSessionIssue(null); setRestart(value => value + 1); }, []);
   const [sessionStatus, setSessionStatus] = useState(conversation.status);
   const [running, setRunning] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyReady, setHistoryReady] = useState(false);
   const historyHydrated = useRef(false);
@@ -585,9 +586,34 @@ export function ChatView(props: {
           <div className="chat-context"><span className="mono">{conversation.provider} / {conversation.model}</span><span className="chat-connection" role="status">{connectionText}</span></div>
         </div>
         <span className={`chat-state ${sessionIssue ? "is-error" : running ? "is-running" : sessionStatus === "error" || sessionStatus === "dead" ? "is-error" : ""}`} role="status"><Icon name={sessionIssue ? "warning" : running ? "activity" : sessionStatus === "error" || sessionStatus === "dead" ? "warning" : "check"} size={14} />{statusText}</span>
-        {busy || running || sessionStatus === "running" ? (
-          <button type="button" className="btn btn-sm btn-danger" onClick={() => api.stopConversation(conversation.id).catch((e: Error) => toast(e.message, true))}>
-            <Icon name="stop" /> {t("chat.stop")}
+        {busy || running || sessionStatus === "running" || stopping ? (
+          <button
+            type="button"
+            className="btn btn-sm btn-danger"
+            onClick={() => {
+              const force = stopping;
+              setStopping(true);
+              api.stopConversation(conversation.id, force)
+                .then(() => {
+                  setRunning(false);
+                  setStreaming(false);
+                  streamRef.current.streaming = false;
+                  streamRef.current.assistantIndex = null;
+                  setSessionStatus("idle");
+                  busyRef.current = false;
+                  setBusy(false);
+                  if (force) {
+                    setSessionIssue(null);
+                    setSendError(null);
+                    setRestart((n) => n + 1);
+                    toast(t("chat.sessionReset"));
+                  }
+                })
+                .catch((e: Error) => toast(e.message, true))
+                .finally(() => setStopping(false));
+            }}
+          >
+            <Icon name="stop" /> {stopping ? t("chat.forceStop") : t("chat.stop")}
           </button>
         ) : null}
         {props.focus ? (
@@ -611,6 +637,26 @@ export function ChatView(props: {
           {moreOpen ? <>
             <div className="chat-more-scrim" onClick={() => setMoreOpen(false)} />
             <div className="chat-more-menu" role="menu">
+              <button type="button" role="menuitem" onClick={() => {
+                setMoreOpen(false);
+                setStopping(true);
+                api.stopConversation(conversation.id, true)
+                  .then(() => {
+                    setRunning(false);
+                    setStreaming(false);
+                    streamRef.current.streaming = false;
+                    streamRef.current.assistantIndex = null;
+                    setSessionStatus("idle");
+                    setSessionIssue(null);
+                    setSendError(null);
+                    busyRef.current = false;
+                    setBusy(false);
+                    setRestart((n) => n + 1);
+                    toast(t("chat.sessionReset"));
+                  })
+                  .catch((e: Error) => toast(e.message, true))
+                  .finally(() => setStopping(false));
+              }}><Icon name="refresh" size={14} /> {t("chat.resetSession")}</button>
               <button type="button" role="menuitem" className="is-danger" onClick={() => {
                 setMoreOpen(false);
                 if (confirm(t("chat.deleteConfirm"))) {

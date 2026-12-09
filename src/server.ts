@@ -44,7 +44,7 @@ import {
 } from "./cron.js";
 import {
   createConversation, deleteConversation, getConversation, listConversations,
-  setConversationTitle, type ConversationRow,
+  setConversationStatus, setConversationTitle, type ConversationRow,
 } from "./conversations.js";
 import {
   appendGroupMessage, conversationGroupOwner, deleteGroup, getGroupWithMembers, insertGroup, listGroupMessages,
@@ -1177,8 +1177,14 @@ function conversationRoutes(deps: Deps): Route[] {
     ["POST", "/api/conversations/:id/stop", async (ctx) => {
       const conv = requireConversation(deps, ctx);
       if (!conv) return;
-      await deps.compose(conv).abort(conv);
-      sendJson(ctx.res, 200, { ok: true });
+      const force = Boolean((ctx.body as { force?: unknown } | null)?.force);
+      // Annuler aussi les éléments en attente / en cours dans la file durable de cette conversation.
+      db.prepare(
+        "UPDATE queue_item SET status = CASE WHEN status = 'queued' THEN 'canceled' ELSE 'interrupted' END, finished_at = datetime('now'), error = 'stopped by user', images = NULL WHERE lane_id IN (SELECT id FROM lane WHERE conversation_id = ?) AND status IN ('queued','delivering')",
+      ).run(conv.id);
+      await deps.compose(conv).abort(conv, { force });
+      setConversationStatus(db, conv.id, "idle");
+      sendJson(ctx.res, 200, { ok: true, forced: force });
     }],
     ["POST", "/api/conversations/:id/model", async (ctx) => {
       const conv = requireConversation(deps, ctx);

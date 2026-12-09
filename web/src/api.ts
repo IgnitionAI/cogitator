@@ -112,7 +112,8 @@ export const api = {
     req<{ ok: true }>("POST", `/api/groups/${id}/messages`, { text }),
   sendMessage: (id: string, text: string, images?: ImageContentInput[]) =>
     req<{ ok: true; accepted?: { requestId: string; submissionId?: number; duplicate: boolean; queued?: boolean } }>("POST", `/api/conversations/${id}/messages`, { text, images }),
-  stopConversation: (id: string) => req<{ ok: true }>("POST", `/api/conversations/${id}/stop`),
+  stopConversation: (id: string, force = false) =>
+    req<{ ok: true; forced?: boolean }>("POST", `/api/conversations/${id}/stop`, force ? { force: true } : undefined),
   // Missions durables : statut, approbations, budget (#16)
   mission: (id: string) => req<{ mission: MissionStatusView }>("GET", `/api/conversations/${id}/mission`),
   approvals: (id: string) =>

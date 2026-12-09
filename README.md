@@ -22,7 +22,7 @@
 
 ---
 
-> **`// RELEASE TELEMETRY`** — This README describes the current `dev` build. **`v0.15.0`** is published on npm as a native **`pi` package** (`@ignitionai/cogitator`), bringing the **7 Skitarii collector avatars**, **Opus Machina 3D mark**, and **mobile-first PWA UX**. Your installation keeps 100% of its own data, SQLite memory, and encrypted credentials — available in **English and French**.
+> **`// RELEASE TELEMETRY`** — This README describes the current `dev` build. **`v0.15.3`** is published on npm as a native **`pi` package** (`@ignitionai/cogitator`), bringing the **7 Skitarii collector avatars**, **Opus Machina 3D mark**, **mobile-first PWA UX**, and **crash-hardened runtime stability**. Your installation keeps 100% of its own data, SQLite memory, and encrypted credentials — available in **English and French**.
 
 ---
 

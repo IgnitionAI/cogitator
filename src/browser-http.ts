@@ -65,7 +65,7 @@ export function attachBrowserView(app: Server, browser: SharedBrowser, home: str
         let busy = false;
         const alive = () => { check(); if (peer.readyState !== peer.OPEN) throw new Error('closed'); };
         void browser.watch(profileId,tabId,frame => { if(peer.bufferedAmount < 512000 && peer.readyState === peer.OPEN)peer.send(frame); },alive)
-          .then(value => {stop=value; if(peer.readyState !== peer.OPEN)void stop();}).catch(()=>peer.close(1011));
+          .then(value => {stop=value; if(peer.readyState !== peer.OPEN)void stop().catch(()=>undefined);}).catch(()=>peer.close(1011));
         const timer = setInterval(()=>{ try{alive(); peer.send(JSON.stringify({type:'state',humanControl:browser.list().find(p=>p.id===profileId)?.humanControl}));}catch{peer.close(1008);} },1000);
         peer.on('message',data=> {
           if(busy)return;
@@ -84,9 +84,9 @@ export function attachBrowserView(app: Server, browser: SharedBrowser, home: str
               alive(); peer.send(JSON.stringify({type:'ack'}));
             }catch(error){if(peer.readyState===peer.OPEN)peer.send(JSON.stringify({type:'error',error:error instanceof BrowserProblem ? error.message : 'BROWSER_INPUT_FAILED'}));}
             finally{busy=false;}
-          });
+          }).catch(()=>{busy=false;});
         });
-        peer.on('error',()=>peer.terminate()); peer.once('close',()=>{clearInterval(timer);void stop?.();});
+        peer.on('error',()=>peer.terminate()); peer.once('close',()=>{clearInterval(timer);void stop?.().catch(()=>undefined);});
       });
     } catch { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); }
   });

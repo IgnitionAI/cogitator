@@ -109,7 +109,7 @@ export class SharedBrowser {
         if (this.blocked(url)) socket.close(); else socket.connectToServer();
       });
       const register = (page: Page) => {
-        if (run.pages.size >= 8) { void page.close(); return; }
+        if (run.pages.size >= 8) { void page.close().catch(() => undefined); return; }
         const tabId = randomUUID(); run.pages.set(tabId, page);
         page.on('close', () => run.pages.delete(tabId));
         page.on('dialog', dialog => { void dialog.dismiss().catch(() => undefined); });

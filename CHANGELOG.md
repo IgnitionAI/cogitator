@@ -2,6 +2,13 @@
 
 User-facing changes to Cogitator. GitHub development updates and npm releases are separate: an entry marked **Unreleased** is not yet available from npm.
 
+## [0.15.3] - 2026-12-09
+
+### Fixed
+
+- **Server crash hardening (`unhandledRejection`, transient socket errors, floating promises).** Installed process-level `unhandledRejection` and transient stream error (`EPIPE`/`ECONNRESET`) guards in `src/cli.ts`, attached runtime HTTP/owner-socket error listeners, and caught all floating async rejections across `team-queue.ts` (`kickQueuedLanes`, `submitToLane`), `pool.ts` (`drain`, `reapDead`), `server.ts` (`openSse`, `attachEvents`, `handleHandoff`, shutdown), `browser-http.ts`, and `shared-browser.ts`.
+- **Dead `pi` child slot recovery (`pool.ts`).** Automatically reaps unexpectedly terminated `pi` child processes on `exit`/`close`, releases their pool slot so the pool can no longer lock up in `pool_full`, and surfaces `queue_error` for pending messages.
+
 ## [0.15.2] - 2026-12-08
 
 ### Added

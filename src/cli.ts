@@ -21,6 +21,10 @@ import { mkdirSync } from "node:fs";
 import { packageVersion } from "./pi.js";
 import { isProcessAlive, removeServerIdentity, writeServerIdentity } from "./server-identity.js";
 import { assertNoLiveInstance, probeServer } from "./server-compat.js";
+import { onUncaughtException, onUnhandledRejection } from "./unhandled-rejection.js";
+
+process.on("unhandledRejection", onUnhandledRejection);
+process.on("uncaughtException", onUncaughtException);
 
 const SWEEP_INTERVAL_MS = 60_000;
 const CRON_TICK_MS = 30_000;
@@ -56,10 +60,12 @@ async function start(explicit: boolean): Promise<void> {
     await assertNoLiveInstance(paths.home, { probeServer, isAlive: isProcessAlive, host: HOST });
     // Detect even an old incompatible binary on the configured port before catalog/seed side effects.
     await new Promise<void>((done, reject) => { server.once("error", reject); server.listen(PORT, HOST, done); });
+    server.on("error", (err) => console.error("[cogitator] server error:", err.message));
     // Identité publiée dès que le port est tenu : l'extension `/cogitator` compare alors
     // les versions et peut cibler ce pid précis lors d'une mise à jour.
     writeServerIdentity(paths.home, { pid: process.pid, version: packageVersion(), port: PORT, startedAt: new Date().toISOString() });
     privateServer = auth ? await listenOwnerSocket(server, paths.home) : undefined;
+    privateServer?.on("error", (err) => console.error("[cogitator] owner socket error:", err.message));
     const opened = openDb(paths.db);
     db = opened.db;
     seedDefaultAgents(db, paths);

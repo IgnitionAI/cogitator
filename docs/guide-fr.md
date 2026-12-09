@@ -6,7 +6,7 @@
 
 Cogitator est **l’interface web & PWA mobile-first de tes agents `pi`**. Tu l’installes sur ton ordinateur ou sur ton propre VPS. Chacun possède son installation ; ce n’est pas un service avec inscription publique. L’interface est disponible en français et en anglais.
 
-> Cette documentation décrit le code actuel de `dev`. La version **0.15.0** est publiée sur npm (`pi install npm:@ignitionai/cogitator`).
+> Cette documentation décrit le code actuel de `dev`. La version **0.15.3** est publiée sur npm (`pi install npm:@ignitionai/cogitator`).
 
 ![Galerie des 7 archétypes Skitarii](images/bots.jpg)
 

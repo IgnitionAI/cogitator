@@ -253,14 +253,17 @@ const SSE_HEADERS = {
 function openSse(res: ServerResponse, initial?: unknown): SseSend {
   checkResponse(res);
   res.writeHead(200, SSE_HEADERS);
+  const safeEnd = () => { try { if (!res.destroyed && !res.writableEnded) res.end(); } catch { /* socket déjà fermée */ } };
   const send: SseSend = (event) => {
-    try { checkResponse(res); if (!res.destroyed && !res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`); } catch { res.end(); }
+    try { checkResponse(res); if (!res.destroyed && !res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`); } catch { safeEnd(); }
   };
   const heartbeat = setInterval(() => {
-    try { checkResponse(res); res.write(": heartbeat\n\n"); } catch { res.end(); }
+    try { checkResponse(res); if (!res.destroyed && !res.writableEnded) res.write(": heartbeat\n\n"); } catch { safeEnd(); }
   }, 15_000);
   heartbeat.unref();
-  res.once("close", () => clearInterval(heartbeat));
+  const stopHeartbeat = () => clearInterval(heartbeat);
+  res.once("close", stopHeartbeat);
+  res.on("error", stopHeartbeat);
   if (initial !== undefined) send(initial);
   return send;
 }
@@ -1039,14 +1042,18 @@ function conversationRoutes(deps: Deps): Route[] {
       const subs = deps.sseSubs.get(conv.id) ?? new Set<SseSend>();
       deps.sseSubs.set(conv.id, subs);
       subs.add(send);
+      let closed = false;
       let detach: (() => void) | undefined;
       let detachMission: (() => void) | undefined;
       if (runtime.kind === "durable") {
-        void runtime.attachEvents(conv, send).then((off) => { detach = off; });
+        void runtime.attachEvents(conv, send)
+          .then((off) => { if (closed) off(); else detach = off; })
+          .catch((err) => { send({ type: "session_error", code: "ATTACH_EVENTS_FAILED", error: err instanceof Error ? err.message : String(err) }); });
         // États de mission (queued / budget_paused / waiting_approval / …) en direct.
         detachMission = deps.durable.onMissionState(conv.id, (state) => send({ type: "mission_state", mission: state }));
       }
       ctx.res.once("close", () => {
+        closed = true;
         subs.delete(send);
         if (!subs.size) deps.sseSubs.delete(conv.id);
         detach?.();
@@ -1611,7 +1618,11 @@ export function createApp(opts: AppOptions): Server {
     // ADR-011 : activité d'un membre de groupe → persistance bus + relais sur le SSE unique du fil
     const owner = conversationGroupOwner(db, convId);
     if (!owner) return;
-    persistGroupActivity(db, convId, owner, event, (text) => void handleHandoff(convId, owner.group_id, text));
+    persistGroupActivity(db, convId, owner, event, (text) => {
+      void handleHandoff(convId, owner.group_id, text).catch((err) => {
+        console.error("[cogitator] handoff error:", err instanceof Error ? err.message : err);
+      });
+    });
     const envelope = { type: "group_activity", conversationId: convId, agentId: owner.agent_id, name: owner.name, event };
     for (const send of groupSubs.get(owner.group_id) ?? []) send(envelope);
   });
@@ -1710,8 +1721,8 @@ export function createApp(opts: AppOptions): Server {
     deps.githubLogin.cancel();
     stopReap.stop();
     unsubscribePool();
-    void mcp.close();
-    void durable.dispose();
+    void mcp.close().catch(() => undefined);
+    void durable.dispose().catch(() => undefined);
   });
   app.on("request", async (req, res) => {
     res.setHeader("content-security-policy", "frame-ancestors 'none'");

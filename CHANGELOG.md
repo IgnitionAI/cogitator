@@ -2,6 +2,12 @@
 
 User-facing changes to Cogitator. GitHub development updates and npm releases are separate: an entry marked **Unreleased** is not yet available from npm.
 
+## [Unreleased]
+
+### Fixed
+
+- **Managed `pi` installation resolution (`src/host-pi.ts`, #100).** Resolve `@earendil-works/pi-coding-agent` (and matching `@earendil-works/pi-ai`) from `releases-v1` managed installations via `PI_MANAGED_INSTALL_ROOT` when running inside `pi` and via `../install/managed-install.json` + `current-version` when invoked outside `pi` with the `~/.pi/agent/bin/pi` launcher script on `PATH`.
+
 ## [0.15.4] - 2026-12-09
 
 ### Fixed
